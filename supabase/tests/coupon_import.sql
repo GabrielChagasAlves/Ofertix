@@ -85,6 +85,14 @@ begin
     raise exception 'FAIL 8: função exposta a anon/authenticated';
   end if;
 
+  -- 9) a importação não aceita ativar cupons
+  begin
+    perform public.import_catalog_coupons(v_src, '[]'::jsonb, 'active');
+    raise exception 'FAIL 9: p_default_status active deveria ser recusado';
+  exception when others then
+    if sqlerrm like 'FAIL 9%' then raise; end if;
+  end;
+
   raise notice 'OK: todos os testes de importação de cupons passaram';
 end $$;
 

@@ -9,8 +9,8 @@ import { cleanCode, codeKey, isMercadoLivre, parseSourceDate } from "./normalize
 import { prepareBatch } from "./prepare.ts";
 import { runImport } from "./runner.ts";
 import type { BatchResult, CouponStore, RunPatch } from "./runner.ts";
-import { robotsDisallows } from "./source.ts";
-import { buildPageUrl, fetchOfertaChinaCatalog, intervalGuard, parseOfertaChinaCatalog, parseOfertaChinaPage } from "./ofertachina.ts";
+import { fetchJson, robotsDisallows, SourceFetchError } from "./source.ts";
+import { buildPageUrl, fetchOfertaChinaCatalog, intervalGuard, pageLimit, parseOfertaChinaCatalog, parseOfertaChinaPage } from "./ofertachina.ts";
 import { SourceFormatUnknown } from "./types.ts";
 import { readFileSync } from "node:fs";
 import type { ImportRow, RawCatalogCoupon } from "./types.ts";
@@ -413,7 +413,7 @@ test("paginação: com 267 cupons e 50 por página lê as 6 páginas e junta tud
   const r = await fetchOfertaChinaCatalog({
     fetchPage: async (p) => { asked.push(p); return p === 1 ? page1Body : syntheticPage(p, sizes[p - 1]); },
     sleep: async (ms) => { sleeps.push(ms); },
-    delayMs: 2000, maxPages: 20,
+    delayMs: 2000, maxPages: 20, limit: 50,
   });
   assert.deepEqual(asked, [1, 2, 3, 4, 5, 6]);
   assert.equal(r.complete, true);
@@ -428,10 +428,14 @@ test("paginação: execução completa não considera a página 1 como catálogo
     ...deps(f.store, async () => []),
     fetchAndParse: () => fetchOfertaChinaCatalog({
       fetchPage: async (p) => (p === 1 ? page1Body : syntheticPage(p, p === 6 ? 17 : 50)),
-      sleep: async () => {}, delayMs: 0, maxPages: 20,
+      sleep: async () => {}, delayMs: 0, maxPages: 20, limit: 50,
     }),
   });
   assert.equal(s.items_seen, 267);
+  assert.equal(s.mercado_livre, 23 + 217); // 23 do ML na página 1 + 217 sintéticas (todas ML)
+  assert.equal(s.with_valid_code, 23 + 217);
+  assert.equal(s.source?.total_reported, 267);
+  assert.equal(s.source?.items_received, 267);
   assert.equal(s.valid, 23 + 217); // 23 do ML na página 1 + 5*50-... páginas sintéticas (todas ML)
   assert.ok(f.calls.includes("disableMissing"));
 });
@@ -447,7 +451,7 @@ test("paginação: falha numa página intermediária deixa a leitura incompleta 
         if (p === 4) throw new Error("Resposta HTTP inesperada da fonte: 500.");
         return p === 1 ? page1Body : syntheticPage(p, 50);
       },
-      sleep: async () => {}, delayMs: 0, maxPages: 20,
+      sleep: async () => {}, delayMs: 0, maxPages: 20, limit: 50,
     }),
   });
   assert.deepEqual(asked, [1, 2, 3, 4]); // para na falha, sem insistir
@@ -465,7 +469,7 @@ test("paginação: HTTP 429 interrompe a coleta sem novas tentativas", async () 
       if (p === 2) throw new Error("A fonte pediu para reduzir o ritmo de consultas (HTTP 429).");
       return page1Body;
     },
-    sleep: async () => {}, delayMs: 0, maxPages: 20,
+    sleep: async () => {}, delayMs: 0, maxPages: 20, limit: 50,
   });
   assert.deepEqual(asked, [1, 2]);
   assert.equal(r.complete, false);
@@ -478,7 +482,7 @@ test("paginação: falha na primeira página falha a execução e nada é altera
     ...deps(f.store, async () => []),
     fetchAndParse: () => fetchOfertaChinaCatalog({
       fetchPage: async () => { throw new Error("Falha de conexão com a fonte."); },
-      sleep: async () => {}, delayMs: 0, maxPages: 20,
+      sleep: async () => {}, delayMs: 0, maxPages: 20, limit: 50,
     }),
   });
   assert.equal(s.status, "failed");
@@ -489,7 +493,7 @@ test("paginação: respeita o teto de páginas e marca a leitura como incompleta
   const asked: number[] = [];
   const r = await fetchOfertaChinaCatalog({
     fetchPage: async (p) => { asked.push(p); return p === 1 ? page1Body : syntheticPage(p, 50); },
-    sleep: async () => {}, delayMs: 0, maxPages: 3,
+    sleep: async () => {}, delayMs: 0, maxPages: 3, limit: 50,
   });
   assert.deepEqual(asked, [1, 2, 3]);
   assert.equal(r.complete, false);
@@ -499,12 +503,12 @@ test("paginação: respeita o teto de páginas e marca a leitura como incompleta
 test("paginação: página vazia antes do total, ou página diferente da pedida, é leitura incompleta/erro", async () => {
   const vazia = await fetchOfertaChinaCatalog({
     fetchPage: async (p) => (p === 1 ? page1Body : syntheticPage(p, 0)),
-    sleep: async () => {}, delayMs: 0, maxPages: 20,
+    sleep: async () => {}, delayMs: 0, maxPages: 20, limit: 50,
   });
   assert.equal(vazia.complete, false);
   const trocada = await fetchOfertaChinaCatalog({
     fetchPage: async (p) => (p === 1 ? page1Body : syntheticPage(1, 50)),
-    sleep: async () => {}, delayMs: 0, maxPages: 20,
+    sleep: async () => {}, delayMs: 0, maxPages: 20, limit: 50,
   });
   assert.equal(trocada.complete, false);
   assert.match(trocada.notes!.join(" "), /devolveu a página 1/);
@@ -513,19 +517,147 @@ test("paginação: página vazia antes do total, ou página diferente da pedida,
 test("paginação: catálogo de uma página só é completo", async () => {
   const r = await fetchOfertaChinaCatalog({
     fetchPage: async () => syntheticPage(1, 12, 50, 12),
-    sleep: async () => { throw new Error("não deveria esperar"); }, delayMs: 5000, maxPages: 20,
+    sleep: async () => { throw new Error("não deveria esperar"); }, delayMs: 5000, maxPages: 20, limit: 50,
   });
   assert.equal(r.complete, true);
   assert.equal(r.items.length, 12);
 });
 
-test("URL da página troca só o parâmetro de paginação; exige https", () => {
+const REAL_URL =
+  "https://ofertachina.com.br/api/coupons?status=active&skip=0&limit=50&store_id=12&has_code=true&sort_by=created_at&sort_order=desc";
+
+test("URL real da API: páginas 1, 2 e 3 usam skip = (página - 1) * limit e preservam os filtros", () => {
+  assert.equal(buildPageUrl(REAL_URL, 1), REAL_URL);
   assert.equal(
-    buildPageUrl("https://api.exemplo.com/v1/coupons?per_page=50&x=1", 3),
-    "https://api.exemplo.com/v1/coupons?per_page=50&x=1&page=3",
+    buildPageUrl(REAL_URL, 2),
+    "https://ofertachina.com.br/api/coupons?status=active&skip=50&limit=50&store_id=12&has_code=true&sort_by=created_at&sort_order=desc",
   );
-  assert.equal(buildPageUrl("https://api.exemplo.com/v1/coupons?page=1", 2), "https://api.exemplo.com/v1/coupons?page=2");
-  assert.throws(() => buildPageUrl("http://api.exemplo.com/c", 1), /https/);
+  assert.equal(
+    buildPageUrl(REAL_URL, 3),
+    "https://ofertachina.com.br/api/coupons?status=active&skip=100&limit=50&store_id=12&has_code=true&sort_by=created_at&sort_order=desc",
+  );
+  const skips = [1, 2, 3, 4, 5, 6].map((p) => new URL(buildPageUrl(REAL_URL, p)).searchParams.get("skip"));
+  assert.deepEqual(skips, ["0", "50", "100", "150", "200", "250"]);
+  for (const p of [1, 2, 3, 6]) {
+    const q = new URL(buildPageUrl(REAL_URL, p)).searchParams;
+    assert.deepEqual(
+      [q.get("status"), q.get("limit"), q.get("store_id"), q.get("has_code"), q.get("sort_by"), q.get("sort_order"), q.has("page")],
+      ["active", "50", "12", "true", "created_at", "desc", false],
+    );
+  }
+});
+
+test("URL da página: ignora skip da URL configurada, respeita outro limit, exige https, limit e página válida", () => {
+  assert.equal(new URL(buildPageUrl(REAL_URL.replace("skip=0", "skip=999"), 2)).searchParams.get("skip"), "50");
+  assert.equal(new URL(buildPageUrl(REAL_URL.replace("limit=50", "limit=20"), 3)).searchParams.get("skip"), "40");
+  assert.equal(pageLimit(REAL_URL), 50);
+  assert.throws(() => buildPageUrl(REAL_URL.replace("https:", "http:"), 1), /https/);
+  assert.throws(() => buildPageUrl(REAL_URL.replace("&limit=50", ""), 1), /limit/);
+  assert.throws(() => buildPageUrl(REAL_URL.replace("limit=50", "limit=0"), 1), /limit/);
+  assert.throws(() => buildPageUrl(REAL_URL, 0), /página/);
+  assert.throws(() => buildPageUrl(REAL_URL, 1.5), /página/);
+});
+
+/** API simulada: lê skip/limit da URL pedida (como a real) e responde com 267 cupons no total. */
+function fakeApi(opts: { fail?: (skip: number) => Error | null; perPage?: number; total?: (skip: number) => number } = {}) {
+  const asked: string[] = [];
+  const handler = async (url: string): Promise<string> => {
+    asked.push(url);
+    const q = new URL(url).searchParams;
+    const skip = Number(q.get("skip"));
+    const limit = Number(q.get("limit"));
+    const err = opts.fail?.(skip);
+    if (err) throw err;
+    const page = skip / limit + 1;
+    if (page === 1) return page1Body;
+    const count = Math.min(limit, 267 - skip);
+    return syntheticPage(page, count, opts.perPage ?? limit, opts.total?.(skip) ?? 267);
+  };
+  return { asked, handler };
+}
+const runCatalog = (api: { handler(url: string): Promise<string> }) =>
+  fetchOfertaChinaCatalog({
+    fetchPage: (p) => api.handler(buildPageUrl(REAL_URL, p)),
+    sleep: async () => {}, delayMs: 0, maxPages: 20, limit: pageLimit(REAL_URL),
+  });
+
+test("coleta completa pela URL real: pede skip 0..250, junta 267 registros e importa só ML com código", async () => {
+  const api = fakeApi();
+  const r = await runCatalog(api);
+  assert.deepEqual(api.asked.map((u) => new URL(u).searchParams.get("skip")), ["0", "50", "100", "150", "200", "250"]);
+  assert.ok(api.asked.every((u) => u.startsWith("https://ofertachina.com.br/api/coupons?status=active&skip=")));
+  assert.equal(r.complete, true);
+  assert.equal(r.items.length, 267);
+  assert.equal(r.meta?.pages_fetched, 6);
+});
+
+test("consulta real de 01/12/2026 (total 176): 4 páginas, skip 0/50/100/150, a última com 26 registros", async () => {
+  const asked: string[] = [];
+  const r = await fetchOfertaChinaCatalog({
+    fetchPage: async (p) => {
+      const url = buildPageUrl(REAL_URL, p);
+      asked.push(new URL(url).searchParams.get("skip")!);
+      return syntheticPage(p, p === 4 ? 26 : 50, 50, 176);
+    },
+    sleep: async () => {}, delayMs: 0, maxPages: 20, limit: 50,
+  });
+  assert.deepEqual(asked, ["0", "50", "100", "150"]);
+  assert.equal(r.complete, true);
+  assert.equal(r.items.length, 176);
+  assert.equal(r.meta?.pages_expected, 4);
+});
+
+test("página intermediária com erro: execução partial, nada desativado nem apagado", async () => {
+  const f = fakeStore();
+  const api = fakeApi({ fail: (skip) => (skip === 150 ? new SourceFetchError("Resposta HTTP inesperada da fonte: 503.", 503) : null) });
+  const s = await runImport({ ...deps(f.store, async () => []), fetchAndParse: () => runCatalog(api) });
+  assert.equal(s.status, "partial");
+  assert.match(s.errors.join(" "), /página 4 de 6/);
+  assert.ok(!f.calls.includes("disableMissing"));
+  assert.ok(f.calls.includes("finishRun") && f.calls.includes("markSource"));
+});
+
+test("dados inconsistentes entre páginas (total ou per_page diferentes) tornam a leitura incompleta", async () => {
+  const total = await runCatalog(fakeApi({ total: (skip) => (skip === 100 ? 300 : 267) }));
+  assert.equal(total.complete, false);
+  assert.match(total.notes!.join(" "), /página 3/);
+  assert.equal(total.items.length, 100);
+});
+
+test("a fonte devolver per_page diferente do limit pedido recusa a coleta (offsets pulariam registros)", async () => {
+  await assert.rejects(
+    () => fetchOfertaChinaCatalog({ fetchPage: async () => page1Body, sleep: async () => {}, delayMs: 0, maxPages: 20, limit: 100 }),
+    /limit=100.*per_page=50/,
+  );
+});
+
+test("HTTP 429 real em fetchJson vira SourceFetchError(429), sem nova tentativa; a execução falha sem alterar dados", async () => {
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => { calls++; return new Response("slow down", { status: 429 }); }) as typeof fetch;
+  try {
+    await assert.rejects(() => fetchJson(REAL_URL), (e: unknown) => e instanceof SourceFetchError && e.status === 429);
+    assert.equal(calls, 1);
+    const f = fakeStore();
+    const s = await runImport({ ...deps(f.store, async () => []), fetchAndParse: () => fetchOfertaChinaCatalog({
+      fetchPage: (p) => fetchJson(buildPageUrl(REAL_URL, p)), sleep: async () => {}, delayMs: 0, maxPages: 20, limit: 50,
+    }) });
+    assert.equal(s.status, "failed");
+    assert.match(s.errors[0], /429/);
+    assert.deepEqual(f.calls, ["startRun", "finishRun", "markSource"]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("a rotina nunca ativa: a edge function fixa pending_review e não lê variável de status nem de parâmetro de página", () => {
+  const edge = readFileSync(new URL("../../coupon-catalog-import/index.ts", import.meta.url), "utf8");
+  assert.match(edge, /const DEFAULT_STATUS = "pending_review"/);
+  assert.match(edge, /p_default_status: DEFAULT_STATUS/);
+  assert.doesNotMatch(edge, /COUPON_IMPORT_DEFAULT_STATUS|OFERTACHINA_PAGE_PARAM/);
+  assert.doesNotMatch(edge, /coupon_publications/);
+  const sql = readFileSync(new URL("../../../migrations/20261128120000_coupon_catalog_import.sql", import.meta.url), "utf8");
+  assert.match(sql, /p_default_status is distinct from 'pending_review'/);
 });
 
 test("intervalo mínimo entre consultas à fonte", () => {

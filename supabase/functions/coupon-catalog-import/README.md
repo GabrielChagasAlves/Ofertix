@@ -9,8 +9,8 @@ Importa periodicamente cupons **digitáveis** do Mercado Livre publicados em um 
 | Parte | Estado |
 | --- | --- |
 | Migration, funções SQL, validação, dedupe, expiração, logs, edge function | Pronto e testado. **Migration ainda NÃO aplicada; função ainda NÃO publicada** |
-| Adaptador da Ofertas da China (`_shared/coupon-import/ofertachina.ts`) | Pronto, escrito sobre a resposta JSON real (`items`, `total`, `page`, `per_page`) |
-| URL do endpoint JSON | **A configurar** em `OFERTACHINA_COUPONS_API_URL` (DevTools > Network > Fetch/XHR > *Request URL*) |
+| Adaptador da Ofertas da China (`_shared/coupon-import/ofertachina.ts`) | Pronto, escrito sobre a resposta JSON real (`items`, `total`, `page`, `per_page`) e a paginação por `skip`/`limit` |
+| URL do endpoint JSON | `https://ofertachina.com.br/api/coupons?status=active&skip=0&limit=50&store_id=12&has_code=true&sort_by=created_at&sort_order=desc` (Request URL do DevTools, HTTP 200). **Ainda falta configurar** em `OFERTACHINA_COUPONS_API_URL` |
 | Fonte em `coupon_sources` | Criada **desabilitada** (`enabled = false`) |
 
 ## Fonte: formato e regras
@@ -18,14 +18,23 @@ Importa periodicamente cupons **digitáveis** do Mercado Livre publicados em um 
 - Cada item traz `store.slug`, `code`, `discount_type` (`percentage` | `fixed` -> `fixed_amount`), `discount_value`,
   `minimum_purchase_value`, `max_discount_value`, `expires_at`, `is_active`, `remaining_uses`, `discount_currency`.
 - Mercado Livre = `store.slug === "mercadolivre"`. Item sem loja ou de outra loja (ex.: `aliexpress`) é ignorado.
+  `store_id=12` é apenas o filtro da requisição observada; a identificação do item continua sendo pelo `store.slug`.
 - Só entra cupom com `code` digitável. Ignorados e contados no log: sem código, código inválido, inativo
   (`is_active = false`), esgotado (`remaining_uses = 0`), moeda diferente de BRL, e descrição que indica ativação
   individual/resgate na conta (a fonte não tem um campo para isso, então só o texto é usado).
 - Valores e validade são os retornados: `expires_at` nulo continua `null`; nada é deduzido. `minimum_purchase_value = 0`
   vira "sem compra mínima" (`null`). O texto original da descrição vai em `terms_text`.
-- **Paginação:** a página 1 informa `total` e `per_page`; o número de páginas é `ceil(total / per_page)` (267 / 50 = 6).
-  Se qualquer página falhar, vier vazia, vier trocada ou o teto de 20 páginas for atingido, a leitura é
-  *incompleta*: o que foi lido é gravado, mas **nenhum cupom é marcado como ausente** e a execução fica `partial`.
+- **Paginação por offset:** a API usa `skip` e `limit` (não número de página). `skip = (página - 1) * limit`:
+  página 1 = `skip=0`, 2 = `skip=50`, 3 = `skip=100`, ... 6 = `skip=250`. `buildPageUrl()` altera **somente** `skip`;
+  `status`, `limit`, `store_id`, `has_code`, `sort_by` e `sort_order` são mantidos. O `limit` vem da própria URL configurada
+  (obrigatório). A página 1 informa `total` e `per_page`; o número de páginas é `ceil(total / per_page)`.
+  Consulta real com os filtros da URL (01/12/2026): `total: 176`, ou seja, **4 páginas de 50 registros, a última parcial (26)**
+  — `skip` 0, 50, 100 e 150. A fixture offline (`ofertachina-cupons-page1.json`, `total: 267`, com itens de outras lojas) é uma captura
+  anterior, **sem** os filtros reais; ela serve só para testar o parser e **não representa** a consulta com `store_id=12`.
+  A coleta é recusada se `per_page` diferir do `limit` pedido (os offsets pulariam registros).
+  Se qualquer página falhar, vier vazia, vier trocada, informar `total`/`per_page` diferentes da página 1 ou o teto de 20 páginas
+  for atingido, a leitura é *incompleta*: o que foi lido é gravado, mas **nenhum cupom é marcado como ausente** e a execução
+  fica `partial` (ou `failed` se nada foi lido), com o erro em `coupon_collection_runs`.
 - **Respeito à fonte:** `robots.txt` conferido (página e API), User-Agent identificado, 2 s entre páginas, sem nova
   tentativa em erro ou HTTP 429, e intervalo mínimo de 120 min entre consultas (conta também as que falharam).
 - Cupons importados entram como `pending_review`; nenhuma linha é criada em `coupon_publications`.
@@ -48,8 +57,8 @@ cupom desativado manualmente continua desativado; validade desconhecida fica `ex
 (o texto original vai em `terms_text`); nenhum código é testado no checkout do Mercado Livre.
 
 Cupons novos entram como **`pending_review`**, e nenhuma linha é criada em `coupon_publications`.
-Para entrarem como `active`, defina o secret `COUPON_IMPORT_DEFAULT_STATUS=active` na função
-(não recomendado antes de existir uma etapa de aprovação para cupons).
+Não existe configuração para ativar cupons automaticamente: a edge function fixa `pending_review` e a função SQL
+`import_catalog_coupons` recusa qualquer outro valor. A ativação é sempre uma decisão manual.
 
 ## Configurar
 
@@ -64,19 +73,21 @@ Para entrarem como `active`, defina o secret `COUPON_IMPORT_DEFAULT_STATUS=activ
    ```
 3. Publicar a função: `supabase functions deploy coupon-catalog-import`.
 4. Variáveis de ambiente (já fornecidas pelo Supabase: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`).
-   - `OFERTACHINA_COUPONS_API_URL` (obrigatória): URL https do endpoint JSON da lista de cupons.
-   - `OFERTACHINA_PAGE_PARAM` (padrão `page`): nome do parâmetro de página; só ele é alterado entre as páginas.
+   - `OFERTACHINA_COUPONS_API_URL` (obrigatória): `https://ofertachina.com.br/api/coupons?status=active&skip=0&limit=50&store_id=12&has_code=true&sort_by=created_at&sort_order=desc`
+     (https, com `limit`; só `skip` é alterado entre as páginas). Defina como secret da função, nunca no frontend:
+     `supabase secrets set OFERTACHINA_COUPONS_API_URL='...'`.
    - `COUPON_IMPORT_MIN_INTERVAL_MINUTES` (padrão 120, mínimo 15) e `COUPON_IMPORT_PAGE_DELAY_MS` (padrão 2000, mínimo 1000).
-   - Opcional: `COUPON_IMPORT_DEFAULT_STATUS` (`pending_review` por padrão, ou `active`).
 
 ## Testar
 
 ```bash
-npm run test:coupons                  # 37 testes (fixture real da página 1), sem internet e sem banco
+npm run test:coupons                  # 44 testes (fixture real da página 1), sem internet e sem banco
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/coupon_import.sql   # funções SQL; termina em ROLLBACK
 ```
 
-Execução de teste sem gravar nada (depois do deploy e de configurar `OFERTACHINA_COUPONS_API_URL`):
+Execução de teste sem gravar nada (depois do deploy e de configurar `OFERTACHINA_COUPONS_API_URL`). `dry_run: true` lê
+todas as páginas da fonte (4 na consulta real de 01/12/2026, com a pausa entre elas), valida e devolve o resumo (total informado, registros recebidos, Mercado Livre, com código, a importar e ignorados por motivo); não cria `coupon_collection_runs`, não grava
+cupons e não atualiza `last_checked_at`. Também funciona com a fonte ainda desabilitada:
 
 ```bash
 curl -X POST "$SUPABASE_URL/functions/v1/coupon-catalog-import" \
@@ -118,8 +129,12 @@ select source_key, enabled, last_checked_at, last_success_at, last_error from pu
 
 - As tabelas de cupons já existiam no banco, mas **não estavam nas migrations do repositório**; esta migration
   parte do schema real do projeto `Ofertix`.
-- Os cron jobs `publication-worker`, `offer-auto-classifier` e `shopee-price-refresh` chamam funções que não estão
-  no repositório. Se o `publication-worker` publicar cupons, confirme que ele respeita `status = 'active'`.
+- Publicação (revisado no Supabase em 01/12/2026, somente leitura): o `publication-worker` (cron a cada 30 min) lê só
+  `offers`/`channel_publications` e **não toca em cupons**. Cupons são publicados pela `coupon-telegram-publisher`
+  (sem cron), que só envia cupom com `status = 'active'`, com `expires_at`, `verified_at` e `activation_url` válidos e
+  visto nas últimas 48 h, e é ela que acrescenta o aviso de condições e disponibilidade. Um cupom importado
+  (`pending_review`, sem `activation_url`/`verified_at`) é cancelado por ela, nunca publicado. Nada na rotina de
+  coleta cria `coupon_publications`.
 - Tabelas de cupons têm RLS sem políticas de leitura: só o `service_role` acessa. Uma tela de aprovação de cupons
   exigiria políticas no padrão `has_ofertix_permission(...)`.
 - Termos de uso: a fonte é um site de terceiros. Confirme que a coleta periódica é aceitável para eles.

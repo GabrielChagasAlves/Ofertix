@@ -28,7 +28,7 @@ on conflict (source_key) do nothing;
 
 -- 4) Importação em lote, atômica por cupom. Entrada: jsonb com colunas de public.coupons.
 --    - chave de dedupe = a mesma do índice coupons_source_market_code_uidx (maiúsculas, sem espaços);
---    - cupom novo entra como p_default_status (padrão pending_review: nada é publicado sem aprovação);
+--    - cupom novo entra como pending_review (único valor aceito: nada é ativado nem publicado pela rotina);
 --    - cupom existente só é atualizado se content_hash mudou; status manual (disabled) é preservado;
 --    - um cupom com erro não derruba o lote: o erro é devolvido em "errors".
 create or replace function public.import_catalog_coupons(
@@ -53,8 +53,9 @@ declare
   v_unchanged int := 0;
   v_errors jsonb := '[]'::jsonb;
 begin
-  if p_default_status not in ('pending_review', 'active') then
-    raise exception 'p_default_status inválido: %', p_default_status;
+  -- A importação nunca ativa cupons: só entram (ou reabrem) em revisão.
+  if p_default_status is distinct from 'pending_review' then
+    raise exception 'p_default_status inválido: % (a importação só aceita pending_review)', p_default_status;
   end if;
   if not exists (select 1 from public.coupon_sources s where s.id = p_source_id) then
     raise exception 'Fonte de cupons não encontrada: %', p_source_id;

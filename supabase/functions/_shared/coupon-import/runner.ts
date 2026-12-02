@@ -1,3 +1,4 @@
+import { cleanCode, isMercadoLivre } from "./normalize.ts";
 import { prepareBatch } from "./prepare.ts";
 import type { IgnoreReason, ImportRow, RawCatalogCoupon } from "./types.ts";
 
@@ -50,6 +51,10 @@ export interface RunSummary {
   status: RunPatch["status"];
   dry_run: boolean;
   items_seen: number;
+  /** Itens cuja loja foi identificada como Mercado Livre (store.slug). */
+  mercado_livre: number;
+  /** Itens do Mercado Livre com código digitável válido. */
+  with_valid_code: number;
   valid: number;
   inserted: number;
   updated: number;
@@ -58,6 +63,8 @@ export interface RunSummary {
   missing_disabled: number;
   ignored: Record<IgnoreReason, number>;
   errors: string[];
+  /** Leitura da fonte: total informado, registros recebidos, páginas esperadas/lidas, notas. */
+  source?: Record<string, unknown>;
 }
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -73,7 +80,7 @@ export async function runImport(deps: RunnerDeps): Promise<RunSummary> {
   const chunk = deps.chunkSize ?? 100;
   const dry = deps.dryRun === true;
   const base: RunSummary = {
-    success: false, status: "failed", dry_run: dry, items_seen: 0, valid: 0, inserted: 0, updated: 0,
+    success: false, status: "failed", dry_run: dry, items_seen: 0, mercado_livre: 0, with_valid_code: 0, valid: 0, inserted: 0, updated: 0,
     unchanged: 0, expired: 0, missing_disabled: 0,
     ignored: {
       not_mercado_livre: 0, missing_code: 0, invalid_code: 0, requires_activation: 0, missing_discount: 0,
@@ -112,6 +119,10 @@ export async function runImport(deps: RunnerDeps): Promise<RunSummary> {
   }
   base.items_seen = raws.length;
   const sourceMeta = { complete: fetched.complete, fetch_notes: fetched.notes ?? [], ...(fetched.meta ?? {}) };
+  base.source = sourceMeta;
+  const mlRaws = raws.filter((r) => isMercadoLivre(r.marketplace));
+  base.mercado_livre = mlRaws.length;
+  base.with_valid_code = mlRaws.filter((r) => cleanCode(r.code) !== null).length;
   if (raws.length === 0) {
     base.errors.push("A fonte não retornou nenhum cupom (página vazia ou estrutura alterada). Nenhum dado foi alterado.");
     await finish(base, { stage: "parse", source: sourceMeta });

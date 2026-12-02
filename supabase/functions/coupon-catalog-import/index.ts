@@ -8,13 +8,12 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { runImport } from "../_shared/coupon-import/runner.ts";
 import type { BatchResult, CouponStore } from "../_shared/coupon-import/runner.ts";
 import { assertRobotsAllow, fetchJson, SourceFetchError } from "../_shared/coupon-import/source.ts";
-import { buildPageUrl, fetchOfertaChinaCatalog, intervalGuard } from "../_shared/coupon-import/ofertachina.ts";
+import { buildPageUrl, fetchOfertaChinaCatalog, intervalGuard, pageLimit } from "../_shared/coupon-import/ofertachina.ts";
 
 const SOURCE_KEY = "ofertachina_mercado_livre";
 const SECRET_NAME = "coupon_catalog_import";
-// Endpoint JSON que a página /cupons consulta (aba Network do navegador). Configurado por variável de ambiente.
+// Endpoint JSON que a página /cupons consulta (Request URL do DevTools), com os filtros e `limit`; a paginação altera só `skip`.
 const API_URL = Deno.env.get("OFERTACHINA_COUPONS_API_URL") ?? "";
-const PAGE_PARAM = Deno.env.get("OFERTACHINA_PAGE_PARAM") ?? "page";
 const MIN_INTERVAL_MIN = Math.max(15, Number(Deno.env.get("COUPON_IMPORT_MIN_INTERVAL_MINUTES") ?? 120) || 120);
 const PAGE_DELAY_MS = Math.max(1000, Number(Deno.env.get("COUPON_IMPORT_PAGE_DELAY_MS") ?? 2000) || 2000);
 const MAX_PAGES = 20;
@@ -43,8 +42,8 @@ Deno.serve(async (req) => {
 
   const body = await req.json().catch(() => ({}));
   const dryRun = body?.dry_run === true;
-  // Padrão conservador: nada é publicado sem aprovação. "active" só com decisão explícita.
-  const defaultStatus = Deno.env.get("COUPON_IMPORT_DEFAULT_STATUS") === "active" ? "active" : "pending_review";
+  // A rotina nunca ativa nem publica: todo cupom importado fica em revisão. Não há configuração para mudar isso.
+  const DEFAULT_STATUS = "pending_review";
 
   const { data: source, error: sourceError } = await supabase
     .from("coupon_sources")
@@ -78,7 +77,7 @@ Deno.serve(async (req) => {
       const { data, error } = await supabase.rpc("import_catalog_coupons", {
         p_source_id: source.id,
         p_items: rows,
-        p_default_status: defaultStatus,
+        p_default_status: DEFAULT_STATUS,
       });
       if (error) throw new Error(error.message);
       return data as BatchResult;
@@ -122,13 +121,15 @@ Deno.serve(async (req) => {
       dryRun,
       fetchAndParse: async () => {
         if (!API_URL) throw new SourceFetchError("OFERTACHINA_COUPONS_API_URL não configurada (endpoint JSON da página de cupons).");
-        buildPageUrl(API_URL, 1, PAGE_PARAM); // valida https
+        const limit = pageLimit(API_URL); // exige limit na URL
+        buildPageUrl(API_URL, 1); // valida https
         await assertRobotsAllow([source.base_url, API_URL]);
         return await fetchOfertaChinaCatalog({
-          fetchPage: (p) => fetchJson(buildPageUrl(API_URL, p, PAGE_PARAM)),
+          fetchPage: (p) => fetchJson(buildPageUrl(API_URL, p)),
           sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
           delayMs: PAGE_DELAY_MS,
           maxPages: MAX_PAGES,
+          limit,
         });
       },
     });
