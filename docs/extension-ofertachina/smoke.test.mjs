@@ -101,3 +101,50 @@ test("CaptureStore: trocar de filtros reinicia a captura e página repetida não
   assert.equal(s.pagesCaptured, 1); // recomeçou na nova consulta
   assert.equal(s.complete, false);
 });
+
+test("Chromium: não interfere na página — erro de rede, HTTP 500, Request, XHR json e corpo ainda legível", { skip: !chromium }, async () => {
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext();
+    await context.route("https://ofertachina.com.br/**", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === "/cupons") return route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Cupons</title>" });
+      if (url.searchParams.get("skip") === "999") return route.abort("failed");
+      if (url.searchParams.get("skip") === "500") return route.fulfill({ status: 500, contentType: "application/json", body: '{"detail":"erro"}' });
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify(pageBody(Number(url.searchParams.get("skip") ?? 0))) });
+    });
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on("pageerror", (e) => pageErrors.push(String(e)));
+    await page.addInitScript(interceptorJs);
+    await page.addInitScript(() => {
+      window.__msgs = [];
+      window.addEventListener("message", (e) => { if (e.data?.source === "ofertix-collector") window.__msgs.push(e.data); });
+    });
+    await page.goto("https://ofertachina.com.br/cupons");
+    const out = await page.evaluate(async (urls) => {
+      const r = {};
+      try { await fetch(urls.fail); r.rejected = false; } catch { r.rejected = true; } // rejeição passa igual
+      const bad = await fetch(urls.bad); r.badStatus = bad.status; r.badBody = await bad.json();
+      const viaRequest = await fetch(new Request(urls.p0)); r.requestItems = (await viaRequest.json()).items.length;
+      const res = await fetch(urls.p50); r.bodyUsedBefore = res.bodyUsed; r.itemsAfter = (await res.json()).items.length;
+      r.xhrJson = await new Promise((resolve) => { const x = new XMLHttpRequest(); x.open("GET", urls.p100); x.responseType = "json"; x.onload = () => resolve(x.response.items.length); x.send(); });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      r.fetchIsFunction = typeof window.fetch === "function";
+      return r;
+    }, { fail: api(999), bad: api(500), p0: api(0), p50: api(50), p100: api(100) });
+    assert.equal(out.rejected, true);
+    assert.equal(out.badStatus, 500);
+    assert.deepEqual(out.badBody, { detail: "erro" });
+    assert.equal(out.requestItems, 50);
+    assert.equal(out.bodyUsedBefore, false); // o interceptador não consumiu o corpo da página
+    assert.equal(out.itemsAfter, 50);
+    assert.equal(out.xhrJson, 50);
+    assert.equal(out.fetchIsFunction, true);
+    assert.deepEqual(pageErrors, []);
+    const msgs = await page.evaluate(() => window.__msgs);
+    assert.equal(msgs.length, 3); // só as respostas 200 (skip 0, 50, 100); 500 e rede falha não são capturadas
+  } finally {
+    await browser.close();
+  }
+});

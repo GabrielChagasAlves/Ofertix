@@ -43,6 +43,8 @@ export interface RunnerDeps {
   sourceName: string;
   sourceUrl: string;
   dryRun?: boolean;
+  /** Se true, uma leitura incompleta NÃO é gravada: a execução termina `partial` com `written:false`. */
+  holdIncomplete?: boolean;
   chunkSize?: number;
 }
 
@@ -50,6 +52,8 @@ export interface RunSummary {
   success: boolean;
   status: RunPatch["status"];
   dry_run: boolean;
+  /** false quando nada foi gravado (dry run, falha ou captura incompleta retida). */
+  written: boolean;
   items_seen: number;
   /** Itens cuja loja foi identificada como Mercado Livre (store.slug). */
   mercado_livre: number;
@@ -80,7 +84,7 @@ export async function runImport(deps: RunnerDeps): Promise<RunSummary> {
   const chunk = deps.chunkSize ?? 100;
   const dry = deps.dryRun === true;
   const base: RunSummary = {
-    success: false, status: "failed", dry_run: dry, items_seen: 0, mercado_livre: 0, with_valid_code: 0, valid: 0, inserted: 0, updated: 0,
+    success: false, status: "failed", dry_run: dry, written: false, items_seen: 0, mercado_livre: 0, with_valid_code: 0, valid: 0, inserted: 0, updated: 0,
     unchanged: 0, expired: 0, missing_disabled: 0,
     ignored: {
       not_mercado_livre: 0, missing_code: 0, invalid_code: 0, requires_activation: 0, missing_discount: 0,
@@ -140,6 +144,15 @@ export async function runImport(deps: RunnerDeps): Promise<RunSummary> {
     return base;
   }
 
+  // Captura incompleta retida: nada é gravado; o relatório mostra o que foi capturado e por quê está incompleto.
+  if (!fetched.complete && deps.holdIncomplete) {
+    base.status = "partial";
+    base.success = false;
+    base.errors.push(...(fetched.notes?.length ? fetched.notes : ["Leitura incompleta da fonte."]), "Captura incompleta não foi gravada (nenhum cupom importado).");
+    await finish(base, { stage: "held_incomplete", written: false, source: sourceMeta });
+    return base;
+  }
+
   // Leitura incompleta: o que veio é gravado (idempotente), mas a ausência de um cupom não significa nada.
   if (!fetched.complete) base.errors.push(...(fetched.notes?.length ? fetched.notes : ["Leitura incompleta da fonte."]));
 
@@ -168,6 +181,7 @@ export async function runImport(deps: RunnerDeps): Promise<RunSummary> {
   }
 
   const wrote = base.inserted + base.updated + base.unchanged;
+  base.written = wrote > 0;
   base.status = base.errors.length === 0 ? "succeeded" : wrote > 0 ? "partial" : "failed";
   base.success = base.status !== "failed";
   await finish(base, { stage: "done", source: sourceMeta, samples_ignored: prepared.samples });

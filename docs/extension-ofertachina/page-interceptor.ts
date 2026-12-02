@@ -44,7 +44,9 @@
     if (isCouponsApi(target)) {
       this.addEventListener("load", () => {
         try {
-          if (this.status === 200 && typeof this.responseText === "string") emit(target, JSON.parse(this.responseText));
+          if (this.status !== 200) return;
+          if (this.responseType === "" || this.responseType === "text") emit(target, JSON.parse(this.responseText));
+          else if (this.responseType === "json" && this.response && typeof this.response === "object") emit(target, this.response);
         } catch {
           /* resposta não JSON: ignora */
         }

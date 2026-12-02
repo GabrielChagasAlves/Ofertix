@@ -17,6 +17,20 @@ export interface SendResult {
   errors: string[];
   source?: Record<string, unknown>;
   skipped?: string;
+  written?: boolean;
+  /** Relatório da captura: complete/partial, quantidade, motivos e se ficou retida para validação. */
+  capture?: {
+    complete: boolean;
+    state: "complete" | "partial";
+    items_captured: number;
+    total_reported: number | null;
+    pages_expected: number | null;
+    pages_fetched: number | null;
+    reasons: string[];
+    written: boolean;
+    held_for_validation: boolean;
+    allow_partial: boolean;
+  };
 }
 
 export async function sendCouponCaptures(opts: {
@@ -25,6 +39,8 @@ export async function sendCouponCaptures(opts: {
   getAccessToken: () => Promise<string>;
   captures: Capture[];
   dryRun: boolean;
+  /** Só true após decisão explícita do usuário: sem isso, captura incompleta NÃO é gravada pelo servidor. */
+  allowPartial?: boolean;
 }): Promise<SendResult> {
   const res = await fetch(`${opts.supabaseUrl}/functions/v1/coupon-extension-import`, {
     method: "POST",
@@ -33,7 +49,7 @@ export async function sendCouponCaptures(opts: {
       apikey: opts.anonKey,
       Authorization: `Bearer ${await opts.getAccessToken()}`,
     },
-    body: JSON.stringify({ dry_run: opts.dryRun, captures: opts.captures }),
+    body: JSON.stringify({ dry_run: opts.dryRun, allow_partial: opts.allowPartial === true, captures: opts.captures }),
   });
   const body = await res.json().catch(() => ({}));
   if (res.status === 401 || res.status === 403) throw new Error(body?.error ?? "Sem permissão para importar cupons.");

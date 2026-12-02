@@ -51,13 +51,15 @@ Deno.serve(async (req) => {
   if (declared > MAX_BODY_BYTES) return json({ success: false, error: "Corpo grande demais." }, 413);
   const raw = await req.text();
   if (raw.length > MAX_BODY_BYTES) return json({ success: false, error: "Corpo grande demais." }, 413);
-  let payload: { dry_run?: unknown; captures?: unknown };
+  let payload: { dry_run?: unknown; allow_partial?: unknown; captures?: unknown };
   try {
     payload = JSON.parse(raw);
   } catch {
     return json({ success: false, error: "JSON inválido." }, 400);
   }
   const dryRun = payload?.dry_run === true;
+  // Captura incompleta só é gravada se o usuário pedir explicitamente (allow_partial). Sem isso, nada é gravado.
+  const allowPartial = payload?.allow_partial === true;
   const captures = Array.isArray(payload?.captures) ? payload.captures : [];
   if (captures.length === 0) return json({ success: false, error: "Envie `captures` com ao menos uma página capturada." }, 400);
 
@@ -122,9 +124,24 @@ Deno.serve(async (req) => {
       sourceName: source.source_name,
       sourceUrl: source.base_url,
       dryRun,
+      holdIncomplete: !allowPartial,
       fetchAndParse: async () => assembleCapturedPages(captures),
     });
-    return json({ success: summary.success, ...summary }, summary.status === "failed" ? 422 : 200);
+    const src = (summary.source ?? {}) as Record<string, unknown>;
+    // Relatório explícito: captura completa ou parcial, quantidade capturada e motivo da incompletude.
+    const capture = {
+      complete: src.complete === true,
+      state: src.complete === true ? "complete" : "partial",
+      items_captured: summary.items_seen,
+      total_reported: src.total_reported ?? null,
+      pages_expected: src.pages_expected ?? null,
+      pages_fetched: src.pages_fetched ?? null,
+      reasons: src.complete === true ? [] : (src.fetch_notes as unknown[] | undefined) ?? [],
+      written: summary.written,
+      held_for_validation: src.complete !== true && !summary.written && !dryRun,
+      allow_partial: allowPartial,
+    };
+    return json({ success: summary.success, ...summary, capture }, summary.status === "failed" ? 422 : 200);
   } catch (e) {
     return json({ success: false, error: e instanceof Error ? e.message : "Erro inesperado." }, 500);
   }

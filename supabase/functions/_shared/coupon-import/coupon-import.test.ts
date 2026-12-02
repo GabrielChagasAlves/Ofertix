@@ -751,3 +751,93 @@ test("coupon-extension-import: JWT + permissão, pending_review fixo, sem desati
   assert.doesNotMatch(edge, /disable_missing_catalog_coupons|coupon_publications|fetchJson|assertRobotsAllow/);
   assert.match(edge, /!source\.enabled && !dryRun/);
 });
+
+const partial3 = () => [cap(0, 50), cap(50, 50), cap(150, 26)]; // falta a página skip=100
+
+test("captura incompleta é retida por padrão: partial, nada gravado, motivo e quantidade no relatório", async () => {
+  const f = fakeStore();
+  const s = await runImport({ ...deps(f.store, async () => []), holdIncomplete: true, fetchAndParse: async () => assembleCapturedPages(partial3()) });
+  assert.equal(s.status, "partial");
+  assert.equal(s.success, false);
+  assert.equal(s.written, false);
+  assert.equal(s.items_seen, 126);
+  assert.equal(s.source?.complete, false);
+  assert.match(s.errors.join(" "), /Faltam as páginas 3 de 4/);
+  assert.match(s.errors.join(" "), /não foi gravada/);
+  assert.ok(!f.calls.includes("importBatch"), "não pode gravar cupons");
+  assert.ok(!f.calls.includes("expireByDate"));
+  assert.equal(f.finished.at(-1)?.status, "partial"); // a execução fica registrada como partial
+});
+
+test("captura incompleta com allow_partial explícito: grava em revisão, status partial, sem desativar ausentes", async () => {
+  const f = fakeStore();
+  const s = await runImport({ ...deps(f.store, async () => []), holdIncomplete: false, fetchAndParse: async () => assembleCapturedPages(partial3()) });
+  assert.equal(s.status, "partial");
+  assert.equal(s.written, true);
+  assert.equal(s.inserted, 126);
+  assert.equal(s.missing_disabled, 0);
+  assert.match(s.errors.join(" "), /Faltam as páginas/);
+});
+
+test("captura completa é gravada normalmente mesmo com holdIncomplete", async () => {
+  const f = fakeStore();
+  const s = await runImport({ ...deps(f.store, async () => []), holdIncomplete: true, fetchAndParse: async () => assembleCapturedPages(full176()) });
+  assert.equal(s.status, "succeeded");
+  assert.equal(s.written, true);
+  assert.equal(s.inserted, 176);
+});
+
+test("dry run de captura incompleta: partial, written=false, nenhuma gravação", async () => {
+  const f = fakeStore();
+  const s = await runImport({ ...deps(f.store, async () => []), dryRun: true, holdIncomplete: true, fetchAndParse: async () => assembleCapturedPages(partial3()) });
+  assert.equal(s.status, "partial");
+  assert.equal(s.written, false);
+  assert.deepEqual(f.calls, []);
+});
+
+test("coupon-extension-import: allow_partial só vale se enviado como true; padrão retém captura incompleta", () => {
+  const edge = readFileSync(new URL("../../coupon-extension-import/index.ts", import.meta.url), "utf8");
+  assert.match(edge, /const allowPartial = payload\?\.allow_partial === true/);
+  assert.match(edge, /holdIncomplete: !allowPartial/);
+  assert.match(edge, /held_for_validation/);
+});
+
+test("isolamento: o fluxo da extensão não chama coupon-ingest, publisher, Telegram nem fila de publicação", () => {
+  const files = [
+    "../../coupon-extension-import/index.ts",
+    "./runner.ts", "./prepare.ts", "./normalize.ts", "./ofertachina.ts",
+    "../../../../docs/extension-ofertachina/background-send.ts",
+    "../../../../docs/extension-ofertachina/content-script.ts",
+    "../../../../docs/extension-ofertachina/page-interceptor.ts",
+    "../../../../docs/extension-ofertachina/capture-store.ts",
+  ];
+  for (const f of files) {
+    const src = readFileSync(new URL(f, import.meta.url), "utf8");
+    assert.doesNotMatch(src, /coupon-ingest|coupon-telegram-publisher|telegram|coupon_publications|publication-worker|functions\/v1\/(?!coupon-extension-import)/i, f);
+  }
+  // A RPC usada grava só pending_review e não toca em publicação.
+  const mig = readFileSync(new URL("../../../migrations/20261128120000_coupon_catalog_import.sql", import.meta.url), "utf8");
+  const fn = mig.slice(mig.indexOf("function public.import_catalog_coupons"), mig.indexOf("function public.expire_catalog_coupons"));
+  assert.ok(fn.length > 100);
+  assert.doesNotMatch(fn, /coupon_publications|telegram/i);
+});
+
+test("permissão coupons.import é concedível: está no catálogo da UI e na lista aceita pela função admin-user-management", () => {
+  const ui = readFileSync(new URL("../../../../src/pages/Usuarios.tsx", import.meta.url), "utf8");
+  const adm = readFileSync(new URL("../../admin-user-management/index.ts", import.meta.url), "utf8");
+  assert.match(ui, /\["coupons\.import",/);
+  assert.match(adm, /const actionKeys=\[[^\]]*"coupons\.import"/);
+});
+
+test("captura automática: o manifest injeta os scripts na página da Ofertas da China sem botão manual", () => {
+  const m = JSON.parse(readFileSync(new URL("../../../../docs/extension-ofertachina/manifest.snippet.json", import.meta.url), "utf8"));
+  const toRe = (p: string) => new RegExp("^" + p.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$");
+  for (const cs of m.content_scripts) {
+    assert.equal(cs.run_at, "document_start");
+    assert.ok(cs.matches.some((p: string) => toRe(p).test("https://ofertachina.com.br/cupons")));
+    assert.ok(!cs.matches.some((p: string) => toRe(p).test("https://exemplo.com/cupons")));
+  }
+  assert.equal(m.content_scripts[0].world, "MAIN");
+  const content = readFileSync(new URL("../../../../docs/extension-ofertachina/content-script.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(content, /addEventListener\(\s*["']click["']/); // nenhum botão manual
+});
