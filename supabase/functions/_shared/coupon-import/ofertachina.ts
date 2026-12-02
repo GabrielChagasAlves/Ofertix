@@ -141,6 +141,122 @@ export async function fetchOfertaChinaCatalog(deps: PaginationDeps): Promise<Fet
   };
 }
 
+export interface CapturedPage {
+  /** URL que a própria página da Ofertas da China consultou (ex.: https://ofertachina.com.br/api/coupons?...&skip=50). */
+  url: string;
+  /** Corpo JSON da resposta, como a página o recebeu. */
+  body: unknown;
+}
+
+const SOURCE_HOST = "ofertachina.com.br";
+const SOURCE_API_PATH = "/api/coupons";
+
+/**
+ * Monta o catálogo a partir das respostas JSON que a extensão capturou na página da Ofertas da China
+ * (sem consultar a fonte). O índice da página sai do `skip` da URL consultada, e a consistência é conferida
+ * por `total`/`per_page` e pela quantidade de itens esperada em cada offset. A leitura só é `complete` quando
+ * uma única consulta (mesmos filtros) tem todas as páginas, sem lacunas nem divergências; caso contrário os
+ * itens lidos continuam utilizáveis, mas a ausência de um cupom não significa nada.
+ */
+export function assembleCapturedPages(captures: CapturedPage[], maxCaptures = 40): FetchResult {
+  const notes: string[] = [];
+  if (!Array.isArray(captures) || captures.length === 0) {
+    throw new SourceFormatUnknown("Nenhuma página capturada foi enviada.");
+  }
+  if (captures.length > maxCaptures) {
+    notes.push(`Foram enviadas ${captures.length} capturas; só as ${maxCaptures} primeiras foram consideradas.`);
+  }
+
+  type Entry = { skip: number; page: CatalogPage };
+  const groups = new Map<string, Entry[]>();
+  for (const [i, cap] of captures.slice(0, maxCaptures).entries()) {
+    let u: URL;
+    try {
+      u = new URL(cap?.url);
+    } catch {
+      notes.push(`Captura ${i + 1} ignorada: URL inválida.`);
+      continue;
+    }
+    const hostOk = u.protocol === "https:" && (u.hostname === SOURCE_HOST || u.hostname.endsWith("." + SOURCE_HOST));
+    if (!hostOk || u.pathname !== SOURCE_API_PATH) {
+      notes.push(`Captura ${i + 1} ignorada: a URL não é o endpoint de cupons da Ofertas da China.`);
+      continue;
+    }
+    let page: CatalogPage;
+    try {
+      page = parseOfertaChinaPage(JSON.stringify(cap.body ?? null));
+    } catch (e) {
+      notes.push(`Captura ${i + 1} ignorada: ${e instanceof Error ? e.message : String(e)}`);
+      continue;
+    }
+    const rawSkip = u.searchParams.get("skip");
+    const skip = rawSkip === null ? 0 : /^\d+$/.test(rawSkip) ? Number(rawSkip) : NaN;
+    if (!Number.isInteger(skip)) {
+      notes.push(`Captura ${i + 1} ignorada: skip inválido na URL.`);
+      continue;
+    }
+    const signature = [...u.searchParams.entries()]
+      .filter(([k]) => k !== "skip")
+      .map(([k, v]) => `${k}=${v}`)
+      .sort()
+      .join("&");
+    groups.set(signature, [...(groups.get(signature) ?? []), { skip, page }]);
+  }
+
+  const items: RawCatalogCoupon[] = [];
+  let received = 0;
+  let pagesFetched = 0;
+  let expectedPages = 0;
+  let total: number | null = null;
+  let perPage: number | null = null;
+
+  for (const [signature, entries] of groups) {
+    const first = entries[0].page;
+    const byIndex = new Map<number, CatalogPage>();
+    for (const { skip, page } of entries) {
+      if (page.total !== first.total || page.perPage !== first.perPage) {
+        notes.push(`Capturas da mesma consulta divergem em total/per_page (${page.total}/${page.perPage} x ${first.total}/${first.perPage}).`);
+        continue;
+      }
+      if (skip % page.perPage !== 0) {
+        notes.push(`skip=${skip} não é múltiplo de per_page=${page.perPage}.`);
+        continue;
+      }
+      const expectedCount = Math.max(0, Math.min(page.perPage, page.total - skip));
+      if (page.rawCount !== expectedCount) {
+        notes.push(`skip=${skip}: vieram ${page.rawCount} itens, esperados ${expectedCount} (total ${page.total}).`);
+        continue;
+      }
+      byIndex.set(skip / page.perPage + 1, page); // a mesma página capturada de novo substitui a anterior
+    }
+    const pages = Math.ceil(first.total / first.perPage);
+    const missing = Array.from({ length: pages }, (_, k) => k + 1).filter((n) => !byIndex.has(n));
+    if (missing.length) {
+      notes.push(`Faltam as páginas ${missing.slice(0, 20).join(", ")} de ${pages} (consulta: ${signature || "sem filtros"}).`);
+    }
+    for (const [, page] of [...byIndex.entries()].sort((a, b) => a[0] - b[0])) {
+      items.push(...page.items);
+      received += page.rawCount;
+      pagesFetched++;
+    }
+    if (total === null) { total = first.total; perPage = first.perPage; expectedPages = pages; }
+  }
+
+  if (groups.size > 1) {
+    notes.push(`As capturas vêm de ${groups.size} consultas diferentes (filtros distintos); a leitura não representa um catálogo único.`);
+  }
+  if (groups.size === 0 && notes.length === 0) notes.push("Nenhuma captura válida.");
+  return {
+    items,
+    complete: notes.length === 0 && groups.size === 1,
+    notes,
+    meta: {
+      origin: "extension", total_reported: total, per_page: perPage, pages_expected: expectedPages,
+      pages_fetched: pagesFetched, items_received: received, query_groups: groups.size,
+    },
+  };
+}
+
 /** Registros por página (`limit`) da URL configurada. Obrigatório e inteiro positivo: a paginação depende dele. */
 export function pageLimit(apiUrl: string): number {
   const raw = new URL(apiUrl).searchParams.get("limit");

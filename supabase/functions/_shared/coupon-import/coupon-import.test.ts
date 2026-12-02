@@ -10,7 +10,7 @@ import { prepareBatch } from "./prepare.ts";
 import { runImport } from "./runner.ts";
 import type { BatchResult, CouponStore, RunPatch } from "./runner.ts";
 import { fetchJson, robotsDisallows, SourceFetchError } from "./source.ts";
-import { buildPageUrl, fetchOfertaChinaCatalog, intervalGuard, pageLimit, parseOfertaChinaCatalog, parseOfertaChinaPage } from "./ofertachina.ts";
+import { assembleCapturedPages, buildPageUrl, fetchOfertaChinaCatalog, intervalGuard, pageLimit, parseOfertaChinaCatalog, parseOfertaChinaPage } from "./ofertachina.ts";
 import { SourceFormatUnknown } from "./types.ts";
 import { readFileSync } from "node:fs";
 import type { ImportRow, RawCatalogCoupon } from "./types.ts";
@@ -671,4 +671,83 @@ test("JSON inválido ou sem items/total falha de forma explícita", () => {
   assert.throws(() => parseOfertaChinaPage("não é json"), SourceFormatUnknown);
   assert.throws(() => parseOfertaChinaPage('{"items":[]}'), /total/);
   assert.throws(() => parseOfertaChinaPage('{"total":1}'), /items/);
+});
+
+// ---- Captura pela extensão (páginas que a própria página da Ofertas da China consultou) ----
+const cap = (skip: number, count: number, total = 176, perPage = 50, extra = "") => ({
+  url: `https://ofertachina.com.br/api/coupons?status=active&skip=${skip}&limit=${perPage}&store_id=12&has_code=true&sort_by=created_at&sort_order=desc${extra}`,
+  body: JSON.parse(syntheticPage(skip / perPage + 1, count, perPage, total)),
+});
+const full176 = () => [cap(0, 50), cap(50, 50), cap(100, 50), cap(150, 26)];
+
+test("extensão: 4 capturas (176 cupons) formam leitura completa, mesmo fora de ordem", () => {
+  const r = assembleCapturedPages([cap(100, 50), cap(0, 50), cap(150, 26), cap(50, 50)]);
+  assert.equal(r.complete, true);
+  assert.deepEqual(r.notes, []);
+  assert.equal(r.items.length, 176);
+  assert.deepEqual(r.items.slice(0, 2).map((i) => i.code), ["SINT1X0", "SINT1X1"]); // ordenado por página
+  assert.equal(r.meta?.pages_expected, 4);
+  assert.equal(r.meta?.items_received, 176);
+});
+
+test("extensão: página faltando, captura repetida e contagem divergente tornam a leitura incompleta", () => {
+  const missing = assembleCapturedPages([cap(0, 50), cap(50, 50), cap(150, 26)]);
+  assert.equal(missing.complete, false);
+  assert.match(missing.notes!.join(" "), /Faltam as páginas 3 de 4/);
+  assert.equal(missing.items.length, 126);
+
+  const repeated = assembleCapturedPages([...full176(), cap(50, 50)]);
+  assert.equal(repeated.complete, true);
+  assert.equal(repeated.items.length, 176); // a mesma página capturada duas vezes não duplica
+
+  const wrongCount = assembleCapturedPages([cap(0, 50), cap(50, 40), cap(100, 50), cap(150, 26)]);
+  assert.equal(wrongCount.complete, false);
+  assert.match(wrongCount.notes!.join(" "), /skip=50: vieram 40 itens, esperados 50/);
+});
+
+test("extensão: consultas com filtros diferentes ou total divergente não contam como catálogo completo", () => {
+  const mixed = assembleCapturedPages([...full176(), cap(0, 50, 176, 50, "&category=x")]);
+  assert.equal(mixed.complete, false);
+  assert.match(mixed.notes!.join(" "), /2 consultas diferentes/);
+  const diverge = assembleCapturedPages([cap(0, 50), cap(50, 50, 200)]);
+  assert.equal(diverge.complete, false);
+  assert.match(diverge.notes!.join(" "), /divergem em total\/per_page/);
+});
+
+test("extensão: só aceita o endpoint de cupons da Ofertas da China, em https, e ignora o resto", () => {
+  const bad = [
+    { url: "https://evil.example/api/coupons?skip=0&limit=50", body: JSON.parse(syntheticPage(1, 50, 50, 50)) },
+    { url: "http://ofertachina.com.br/api/coupons?skip=0&limit=50", body: JSON.parse(syntheticPage(1, 50, 50, 50)) },
+    { url: "https://ofertachina.com.br/api/stores?skip=0", body: JSON.parse(syntheticPage(1, 50, 50, 50)) },
+    { url: "not a url", body: {} },
+    { url: "https://ofertachina.com.br/api/coupons?skip=-1&limit=50", body: JSON.parse(syntheticPage(1, 50, 50, 50)) },
+    { url: "https://ofertachina.com.br/api/coupons?skip=0&limit=50", body: { items: "x" } },
+  ];
+  const r = assembleCapturedPages(bad);
+  assert.equal(r.complete, false);
+  assert.equal(r.items.length, 0);
+  assert.equal(r.notes!.filter((n) => /ignorada/.test(n)).length, 6);
+  assert.throws(() => assembleCapturedPages([]), /Nenhuma página/);
+});
+
+test("extensão: pipeline completo pelas capturas — importa só ML com código, em revisão, sem desativar ausentes", async () => {
+  const f = fakeStore();
+  const s = await runImport({ ...deps(f.store, async () => []), fetchAndParse: async () => assembleCapturedPages(full176()) });
+  assert.equal(s.status, "succeeded");
+  assert.equal(s.items_seen, 176);
+  assert.equal(s.mercado_livre, 176);
+  assert.equal(s.with_valid_code, 176);
+  assert.equal(s.valid, 176);
+  assert.equal(s.source?.total_reported, 176);
+});
+
+test("coupon-extension-import: JWT + permissão, pending_review fixo, sem desativar ausentes, sem fila de publicação, sem consulta à fonte", () => {
+  const edge = readFileSync(new URL("../../coupon-extension-import/index.ts", import.meta.url), "utf8");
+  assert.match(edge, /has_ofertix_permission/);
+  assert.match(edge, /const PERMISSION = "coupons\.import"/);
+  assert.match(edge, /const DEFAULT_STATUS = "pending_review"/);
+  assert.match(edge, /p_default_status: DEFAULT_STATUS/);
+  assert.match(edge, /async disableMissing\(\) \{\s*return 0;/); // nunca chama disable_missing_catalog_coupons
+  assert.doesNotMatch(edge, /disable_missing_catalog_coupons|coupon_publications|fetchJson|assertRobotsAllow/);
+  assert.match(edge, /!source\.enabled && !dryRun/);
 });

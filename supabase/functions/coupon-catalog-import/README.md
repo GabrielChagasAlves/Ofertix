@@ -1,5 +1,10 @@
 # coupon-catalog-import
 
+> **Atualização (02/12/2026):** a consulta por API feita pelo servidor foi bloqueada pela fonte (HTTP 503 no dry run) e
+> a coleta passou a ser feita pela extensão Ofertix Collector: veja `docs/extension-ofertachina/README.md` e a função
+> `coupon-extension-import`. Esta função permanece publicada, com a fonte desabilitada e sem uso.
+
+
 Importa periodicamente cupons **digitáveis** do Mercado Livre publicados em um catálogo público
 (primeira fonte: <https://ofertachina.com.br/cupons>) para as tabelas de cupons do Ofertix
 (`coupon_sources`, `coupons`, `coupon_collection_runs`).

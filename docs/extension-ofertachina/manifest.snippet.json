@@ -1,0 +1,20 @@
+{
+  "_comment": "Trechos a mesclar no manifest.json (MV3) da extensão Ofertix Collector. Ajuste os caminhos ao build do Vite.",
+  "host_permissions": [
+    "https://ofertachina.com.br/*",
+    "https://pndbombvfrxpyqnraqsy.supabase.co/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://ofertachina.com.br/*", "https://*.ofertachina.com.br/*"],
+      "js": ["page-interceptor.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://ofertachina.com.br/*", "https://*.ofertachina.com.br/*"],
+      "js": ["content-script.js"],
+      "run_at": "document_start"
+    }
+  ]
+}
