@@ -231,18 +231,3 @@ test("allow_partial: o envio padrão é sempre false; só vai true quando allowP
   } finally { globalThis.fetch = realFetch; }
   assert.deepEqual(sent.map((b) => b.allow_partial), [false, false, false, false, true]);
 });
-
-test("allow_partial: o envio padrão é sempre false; só vai true quando allowPartial === true é passado explicitamente", async () => {
-  const sent = [];
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = async (_u, init) => { sent.push(JSON.parse(init.body)); return new Response("{}", { status: 200 }); };
-  try {
-    const args = { supabaseUrl: "https://x.supabase.co", anonKey: "a", getAccessToken: async () => "t", captures: [], dryRun: true };
-    await sendCouponCaptures(args);
-    await sendCouponCaptures({ ...args, allowPartial: undefined });
-    await sendCouponCaptures({ ...args, allowPartial: "true" });
-    await sendCouponCaptures({ ...args, allowPartial: 1 });
-    await sendCouponCaptures({ ...args, allowPartial: true });
-  } finally { globalThis.fetch = realFetch; }
-  assert.deepEqual(sent.map((b) => b.allow_partial), [false, false, false, false, true]);
-});

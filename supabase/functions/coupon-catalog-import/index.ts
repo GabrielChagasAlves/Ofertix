@@ -133,7 +133,7 @@ Deno.serve(async (req) => {
         });
       },
     });
-    return json({ success: summary.success, ...summary }, summary.status === "failed" ? 502 : 200);
+    return json({ ...summary }, summary.status === "failed" ? 502 : 200);
   } catch (e) {
     return json({ success: false, error: e instanceof Error ? e.message : "Erro inesperado." }, 500);
   }

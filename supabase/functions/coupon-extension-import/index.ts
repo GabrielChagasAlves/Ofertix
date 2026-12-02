@@ -141,7 +141,7 @@ Deno.serve(async (req) => {
       held_for_validation: src.complete !== true && !summary.written && !dryRun,
       allow_partial: allowPartial,
     };
-    return json({ success: summary.success, ...summary, capture }, summary.status === "failed" ? 422 : 200);
+    return json({ ...summary, capture }, summary.status === "failed" ? 422 : 200);
   } catch (e) {
     return json({ success: false, error: e instanceof Error ? e.message : "Erro inesperado." }, 500);
   }
