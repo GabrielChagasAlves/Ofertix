@@ -1,6 +1,6 @@
 // Funções puras de normalização. Sem dependências de Deno/Node, para rodar nos dois ambientes.
 
-export const stripAccents = (s: string): string => s.normalize("NFD").replace(/[̀-ͯ]/g, "");
+export const stripAccents = (s: string): string => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
 const plain = (s: string): string => stripAccents(s).toLowerCase();
 
