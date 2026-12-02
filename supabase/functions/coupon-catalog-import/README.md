@@ -2,7 +2,8 @@
 
 > **Atualização (02/12/2026):** a consulta por API feita pelo servidor foi bloqueada pela fonte (HTTP 503 no dry run) e
 > a coleta passou a ser feita pela extensão Ofertix Collector: veja `docs/extension-ofertachina/README.md` e a função
-> `coupon-extension-import`. Esta função permanece publicada, com a fonte desabilitada e sem uso.
+> `coupon-extension-import` (ainda não publicada). A migration já foi aplicada; esta função permanece publicada, com a
+> fonte desabilitada e sem uso.
 
 
 Importa periodicamente cupons **digitáveis** do Mercado Livre publicados em um catálogo público
@@ -13,10 +14,11 @@ Importa periodicamente cupons **digitáveis** do Mercado Livre publicados em um 
 
 | Parte | Estado |
 | --- | --- |
-| Migration, funções SQL, validação, dedupe, expiração, logs, edge function | Pronto e testado. **Migration ainda NÃO aplicada; função ainda NÃO publicada** |
+| Migration, funções SQL, validação, dedupe, expiração, logs, edge function | **Migration `20261128120000` aplicada** no Supabase (projeto `pndbombvfrxpyqnraqsy`). A função `coupon-catalog-import` está **publicada, porém sem uso** (nenhum cron a chama; verify_jwt desligado, protegida por segredo). |
 | Adaptador da Ofertas da China (`_shared/coupon-import/ofertachina.ts`) | Pronto, escrito sobre a resposta JSON real (`items`, `total`, `page`, `per_page`) e a paginação por `skip`/`limit` |
-| URL do endpoint JSON | `https://ofertachina.com.br/api/coupons?status=active&skip=0&limit=50&store_id=12&has_code=true&sort_by=created_at&sort_order=desc` (Request URL do DevTools, HTTP 200). **Ainda falta configurar** em `OFERTACHINA_COUPONS_API_URL` |
-| Fonte em `coupon_sources` | Criada **desabilitada** (`enabled = false`) |
+| URL do endpoint JSON | `https://ofertachina.com.br/api/coupons?status=active&skip=0&limit=50&store_id=12&has_code=true&sort_by=created_at&sort_order=desc` (Request URL do DevTools, HTTP 200). O segredo `OFERTACHINA_COUPONS_API_URL` está configurado, mas o dry run recebeu **HTTP 503 da fonte**; por isso esta rota por servidor não é usada. |
+| Fonte em `coupon_sources` | `ofertachina_mercado_livre` criada e **permanece desabilitada** (`enabled = false`). Nenhuma importação real foi feita. |
+| Coleta em uso | Pela extensão: `coupon-extension-import` (**ainda NÃO publicada**), ver `docs/extension-ofertachina/README.md`. Esta função só deve voltar a ser usada se a fonte liberar o acesso por servidor, e só com autorização expressa. |
 
 ## Fonte: formato e regras
 

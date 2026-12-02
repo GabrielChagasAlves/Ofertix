@@ -56,12 +56,28 @@ export async function sendCouponCaptures(opts: {
   return body as SendResult;
 }
 
-/** Resumo estável do conteúdo capturado: evita reenviar a mesma captura sem mudanças. */
+/** JSON canônico: chaves ordenadas em todos os níveis, para o digest não depender da ordem dos campos. */
+export function stableStringify(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableStringify).join(",")}]`;
+  if (v !== null && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${stableStringify(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
+}
+
+/**
+ * Digest do CONTEÚDO completo capturado (todos os campos de cada cupom: código, desconto, validade, descrição,
+ * condições, status, usos restantes, loja...), independente da ordem. Qualquer mudança gera outro digest,
+ * então uma captura alterada é reenviada; uma idêntica não. Campos que a fonte atualiza sozinha a cada leitura
+ * (se houver) só causam um reenvio extra, que é idempotente no servidor.
+ */
 export async function digestOfCaptures(captures: Capture[]): Promise<string> {
-  const codes = captures.flatMap((c) => {
-    const items = (c.body as { items?: { code?: string }[] })?.items ?? [];
-    return items.map((i) => String(i?.code ?? ""));
-  }).sort();
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(codes.join("|")));
+  const items = captures.flatMap((c) => {
+    const list = (c.body as { items?: unknown[] })?.items;
+    return Array.isArray(list) ? list : [];
+  });
+  const canon = items.map(stableStringify).sort();
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${canon.length}\n${canon.join("\n")}`));
   return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
 }

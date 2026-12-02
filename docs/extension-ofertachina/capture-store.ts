@@ -12,6 +12,8 @@ export interface CaptureSummary {
   pagesCaptured: number;
   itemsCaptured: number;
   complete: boolean;
+  /** Motivos pelos quais a captura não está completa/consistente (vazio quando completa). */
+  issues: string[];
 }
 
 const asRec = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {});
@@ -49,14 +51,38 @@ export class CaptureStore {
     this.bySkip.clear();
   }
 
+  /**
+   * Mesma regra do servidor (`assembleCapturedPages`): completa = todos os offsets esperados (0, per_page, 2*per_page...)
+   * presentes, cada um com a quantidade esperada de itens, e `total`/`per_page` iguais em todas as páginas.
+   */
   summary(): CaptureSummary {
-    const caps = this.list();
-    const first = asRec(caps[0]?.body);
-    const total = typeof first.total === "number" ? first.total : null;
+    const entries = [...this.bySkip.entries()].sort((a, b) => a[0] - b[0]);
+    const first = asRec(entries[0]?.[1].body);
+    const total = typeof first.total === "number" && first.total >= 0 ? first.total : null;
     const perPage = typeof first.per_page === "number" && first.per_page > 0 ? first.per_page : null;
     const pagesExpected = total !== null && perPage !== null ? Math.ceil(total / perPage) : null;
-    const itemsCaptured = caps.reduce((n, c) => n + (Array.isArray(asRec(c.body).items) ? (asRec(c.body).items as unknown[]).length : 0), 0);
-    const complete = total !== null && itemsCaptured === total && this.bySkip.size === pagesExpected;
-    return { total, perPage, pagesExpected, pagesCaptured: this.bySkip.size, itemsCaptured, complete };
+    const itemCount = (c: Capture) => (Array.isArray(asRec(c.body).items) ? (asRec(c.body).items as unknown[]).length : 0);
+    const itemsCaptured = entries.reduce((n, [, c]) => n + itemCount(c), 0);
+    const issues: string[] = [];
+    if (total === null || perPage === null) {
+      issues.push("A captura não informa total e per_page válidos.");
+    } else {
+      for (const [skip, c] of entries) {
+        const b = asRec(c.body);
+        if (b.total !== total) issues.push(`skip=${skip}: total diferente (${String(b.total)} em vez de ${total}).`);
+        if (b.per_page !== perPage) issues.push(`skip=${skip}: per_page diferente (${String(b.per_page)} em vez de ${perPage}).`);
+        if (skip % perPage !== 0 || skip >= Math.max(total, 1)) {
+          issues.push(`skip=${skip} não é um offset esperado (múltiplo de ${perPage} abaixo de ${total}).`);
+          continue;
+        }
+        const expected = Math.min(perPage, total - skip);
+        if (itemCount(c) !== expected) issues.push(`skip=${skip}: ${itemCount(c)} itens em vez de ${expected}.`);
+      }
+      const have = new Set(entries.map(([k]) => k));
+      const missing: number[] = [];
+      for (let p = 0; p < (pagesExpected ?? 0); p++) if (!have.has(p * perPage)) missing.push(p * perPage);
+      if (missing.length) issues.push(`Faltam os offsets skip=${missing.join(", ")} (${missing.length} de ${pagesExpected} páginas).`);
+    }
+    return { total, perPage, pagesExpected, pagesCaptured: this.bySkip.size, itemsCaptured, complete: issues.length === 0 && entries.length > 0, issues };
   }
 }

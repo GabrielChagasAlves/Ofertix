@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { CaptureStore } from "./capture-store.ts";
+import { digestOfCaptures, sendCouponCaptures } from "./background-send.ts";
 import { assembleCapturedPages } from "../../supabase/functions/_shared/coupon-import/ofertachina.ts";
 
 const require = createRequire(import.meta.url);
@@ -81,7 +82,7 @@ test("Chromium: interceptador captura 4 páginas (fetch e XHR), ignora /api/stor
 
     const store = new CaptureStore();
     for (const m of msgs) store.add({ url: m.url, body: m.body });
-    assert.deepEqual(store.summary(), { total: 176, perPage: 50, pagesExpected: 4, pagesCaptured: 4, itemsCaptured: 176, complete: true });
+    assert.deepEqual(store.summary(), { total: 176, perPage: 50, pagesExpected: 4, pagesCaptured: 4, itemsCaptured: 176, complete: true, issues: [] });
 
     const assembled = assembleCapturedPages(store.list());
     assert.equal(assembled.complete, true);
@@ -147,4 +148,101 @@ test("Chromium: não interfere na página — erro de rede, HTTP 500, Request, X
   } finally {
     await browser.close();
   }
+});
+
+const withBody = (skip, mut = (b) => b) => ({ url: api(skip), body: mut(pageBody(skip)) });
+const fullStore = () => { const s = new CaptureStore(); for (const k of [0, 50, 100, 150]) s.add(withBody(k)); return s; };
+
+test("CaptureStore.summary: mesmas regras do servidor (offsets, itens por página, total e per_page)", () => {
+  assert.equal(fullStore().summary().complete, true);
+
+  const missing = new CaptureStore();
+  for (const k of [0, 50, 150]) missing.add(withBody(k));
+  assert.equal(missing.summary().complete, false);
+  assert.match(missing.summary().issues.join(" "), /skip=100/);
+
+  // 4 páginas, mas offset fora do esperado (skip=75): antes contava como completa
+  const badOffset = new CaptureStore();
+  for (const k of [0, 50, 75, 150]) badOffset.add(withBody(k, (b) => ({ ...b, items: pageBody(k - (k % 50)).items.slice(0, k === 150 ? 26 : 50) })));
+  assert.equal(badOffset.summary().complete, false);
+  assert.match(badOffset.summary().issues.join(" "), /skip=75 não é um offset esperado/);
+
+  // página com itens a menos
+  const short = new CaptureStore();
+  for (const k of [0, 50, 100, 150]) short.add(withBody(k, (b) => (k === 50 ? { ...b, items: b.items.slice(0, 49) } : b)));
+  assert.equal(short.summary().complete, false);
+  assert.match(short.summary().issues.join(" "), /skip=50: 49 itens em vez de 50/);
+
+  // total ou per_page divergente entre páginas
+  const total = new CaptureStore();
+  for (const k of [0, 50, 100, 150]) total.add(withBody(k, (b) => (k === 100 ? { ...b, total: 177 } : b)));
+  assert.equal(total.summary().complete, false);
+  assert.match(total.summary().issues.join(" "), /skip=100: total diferente/);
+  const per = new CaptureStore();
+  for (const k of [0, 50, 100, 150]) per.add(withBody(k, (b) => (k === 50 ? { ...b, per_page: 25 } : b)));
+  assert.equal(per.summary().complete, false);
+  assert.match(per.summary().issues.join(" "), /per_page diferente/);
+
+  assert.equal(new CaptureStore().summary().complete, false);
+});
+
+test("digestOfCaptures: muda com qualquer campo relevante e não depende da ordem", async () => {
+  const base = fullStore().list();
+  const d0 = await digestOfCaptures(base);
+  assert.equal(await digestOfCaptures(fullStore().list()), d0);
+  assert.equal(await digestOfCaptures([...base].reverse()), d0); // ordem das páginas
+  const mutate = async (fn) => {
+    const copy = structuredClone(base);
+    fn(copy[1].body.items[3]);
+    return digestOfCaptures(copy);
+  };
+  const changes = {
+    desconto: (i) => { i.discount_value = 15; },
+    validade: (i) => { i.expires_at = "2026-12-31T23:59:00Z"; },
+    título: (i) => { i.description = "20% OFF em tudo"; },
+    condições: (i) => { i.minimum_purchase_value = 199; },
+    status: (i) => { i.is_active = false; },
+    usos: (i) => { i.remaining_uses = 0; },
+    código: (i) => { i.code = "OUTRO10X"; },
+  };
+  const seen = new Set([d0]);
+  for (const [name, fn] of Object.entries(changes)) {
+    const d = await mutate(fn);
+    assert.ok(!seen.has(d), `alteração de ${name} deve mudar o digest`);
+    seen.add(d);
+  }
+  // ordem das chaves dentro do cupom não altera o digest
+  const reordered = structuredClone(base);
+  reordered[0].body.items[0] = Object.fromEntries(Object.entries(reordered[0].body.items[0]).reverse());
+  assert.equal(await digestOfCaptures(reordered), d0);
+});
+
+test("allow_partial: o envio padrão é sempre false; só vai true quando allowPartial === true é passado explicitamente", async () => {
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (_u, init) => { sent.push(JSON.parse(init.body)); return new Response("{}", { status: 200 }); };
+  try {
+    const args = { supabaseUrl: "https://x.supabase.co", anonKey: "a", getAccessToken: async () => "t", captures: [], dryRun: true };
+    await sendCouponCaptures(args);
+    await sendCouponCaptures({ ...args, allowPartial: undefined });
+    await sendCouponCaptures({ ...args, allowPartial: "true" });
+    await sendCouponCaptures({ ...args, allowPartial: 1 });
+    await sendCouponCaptures({ ...args, allowPartial: true });
+  } finally { globalThis.fetch = realFetch; }
+  assert.deepEqual(sent.map((b) => b.allow_partial), [false, false, false, false, true]);
+});
+
+test("allow_partial: o envio padrão é sempre false; só vai true quando allowPartial === true é passado explicitamente", async () => {
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (_u, init) => { sent.push(JSON.parse(init.body)); return new Response("{}", { status: 200 }); };
+  try {
+    const args = { supabaseUrl: "https://x.supabase.co", anonKey: "a", getAccessToken: async () => "t", captures: [], dryRun: true };
+    await sendCouponCaptures(args);
+    await sendCouponCaptures({ ...args, allowPartial: undefined });
+    await sendCouponCaptures({ ...args, allowPartial: "true" });
+    await sendCouponCaptures({ ...args, allowPartial: 1 });
+    await sendCouponCaptures({ ...args, allowPartial: true });
+  } finally { globalThis.fetch = realFetch; }
+  assert.deepEqual(sent.map((b) => b.allow_partial), [false, false, false, false, true]);
 });

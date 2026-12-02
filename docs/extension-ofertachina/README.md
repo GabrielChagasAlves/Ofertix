@@ -38,7 +38,7 @@ envia ao backend, que reprocessa tudo e grava os cupons do Mercado Livre em `pen
 
 A captura só fica **completa** quando todas as páginas da consulta passaram
 pela tela (ex.: rolar/paginar a lista até o fim). A extensão pode exibir "176 de 176" e só então habilitar o envio.
-Sugestão: envio automático somente quando `summary.complete` e o `digestOfCaptures` mudou desde o último envio.
+Sugestão: envio automático somente quando `summary.complete` (mesmas regras do servidor: offsets esperados, itens por página, `total`/`per_page` iguais; os motivos ficam em `summary.issues`) e o `digestOfCaptures` mudou desde o último envio. O digest cobre o conteúdo completo de cada cupom (código, desconto, validade, descrição, condições, status, usos), não só os códigos.
 
 ## Contrato
 
