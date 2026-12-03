@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Ofertix Collector",
+  "version": "0.1.0",
+  "description": "Captura os cupons que a página da Ofertas da China já carrega e os envia, para revisão, ao Ofertix.",
+  "permissions": ["storage", "tabs"],
+  "host_permissions": [
+    "https://ofertachina.com.br/*",
+    "https://*.ofertachina.com.br/*",
+    "https://pndbombvfrxpyqnraqsy.supabase.co/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Ofertix Collector", "default_popup": "popup/popup.html" },
+  "content_scripts": [
+    {
+      "matches": ["https://ofertachina.com.br/*", "https://*.ofertachina.com.br/*"],
+      "js": ["page-interceptor.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://ofertachina.com.br/*", "https://*.ofertachina.com.br/*"],
+      "js": ["lib/capture-store.js", "content.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

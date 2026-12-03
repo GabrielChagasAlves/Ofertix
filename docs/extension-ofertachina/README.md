@@ -1,5 +1,7 @@
 # Coleta de cupons da Ofertas da China pela extensão (Ofertix Collector)
 
+> **A extensão instalável agora está em `extension/ofertix-collector/`** (veja o README de lá). Esta pasta é só a referência original e seus testes continuam válidos.
+
 Substitui a consulta por API feita pelo servidor (`coupon-catalog-import`, bloqueada pela fonte com HTTP 503).
 A extensão reconhece a página da Ofertas da China, lê as respostas JSON que **o próprio site já carrega** e as
 envia ao backend, que reprocessa tudo e grava os cupons do Mercado Livre em `pending_review`.
