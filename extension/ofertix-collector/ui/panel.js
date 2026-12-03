@@ -4,8 +4,11 @@
 (function () {
   "use strict";
   const K = globalThis.OfertixCollector;
-  const { bus } = K;
-  const store = bus.store;
+  const bus = K.bus || null; // só existe na Ofertas da China (captura de cupons)
+  const store = bus ? bus.store : new K.CaptureStore();
+  const site = /(^|\.)ofertachina\.com\.br$/.test(location.hostname) ? "oc" : "ml";
+  const PRODUCTS_KEY = "ofertix_collector_products_v1";
+  const BATCH_KEY = "ofertix_collector_batch_v1";
   const SETTINGS_KEY = "ofertix_collector_settings_v1";
 
   const ICON = {
@@ -15,6 +18,7 @@
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
     ticket: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9a2 2 0 0 0 0 6v3h18v-3a2 2 0 0 1 0-6V6H3z"/><path d="M13 6v12" stroke-dasharray="2 2"/></svg>',
     info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>',
+    box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5 9 5z"/><path d="M3 8v8l9 5 9-5V8M12 13v8"/></svg>',
     play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5v14l12-7z"/></svg>',
     stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
     trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
@@ -24,7 +28,8 @@
   const state = {
     settings: { autoCollect: true, minimized: false },
     loaded: false, auth: { signedIn: false, mfaPending: false }, testMode: true,
-    view: "main", collecting: false, stop: false, outcome: null, busy: false,
+    view: "main", tab: site === "oc" ? "coupons" : "products", products: [], batch: [], pCollecting: false, pMsg: null, pListKey: "",
+    collecting: false, stop: false, outcome: null, busy: false,
     result: null, listKey: "", autoRoute: null,
   };
 
@@ -44,7 +49,11 @@
     </header>
 
     <div id="main">
-      <div class="tabs"><div class="tab">${ICON.ticket}<span>Cupons</span></div></div>
+      <div class="tabs">
+        <button class="tab" id="tab-p">${ICON.box}<span>Produtos</span></button>
+        <button class="tab" id="tab-c">${ICON.ticket}<span>Cupons</span></button>
+      </div>
+      <div id="tab-coupons">
       <div class="info">${ICON.info}<span id="info"></span></div>
       <div class="stats">
         <div class="stat"><b id="n-items">0</b><span>Capturados</span></div>
@@ -60,9 +69,38 @@
       <label class="check"><input type="checkbox" id="confirm-real"><span>Confirmo o envio ao Ofertix. Os cupons ficam em revisão e nunca são publicados.</span></label>
       <label class="check" id="partial-row" hidden><input type="checkbox" id="confirm-partial"><span>A captura está <b>incompleta</b>: enviar mesmo assim.</span></label>
       <button class="send" id="send" disabled>${ICON.send}<span>Enviar cupons para o Ofertix</span></button>
+      <p class="hint" id="others" style="color:#aeb1c0"></p>
       <p class="hint" id="hint"></p>
       <p class="result" id="result" role="status"></p>
       <pre class="detail" id="detail" hidden></pre>
+      </div>
+
+      <div id="tab-products" hidden>
+        <div class="info">${ICON.info}<span id="p-info"></span></div>
+        <div class="stats">
+          <div class="stat"><b id="p-total">0</b><span>Coletados</span></div>
+          <div class="stat accent"><b id="p-aff">0</b><span>Com afiliado</span></div>
+          <div class="stat"><b id="p-pend">0</b><span>Pendentes</span></div>
+        </div>
+        <div class="row">
+          <button class="btn" id="p-collect"></button>
+          <button class="btn small" id="p-clear">${ICON.trash}<span>Limpar</span></button>
+        </div>
+        <div class="list" id="p-list"></div>
+        <div class="row">
+          <button class="btn" id="p-copy-pending">Copiar links pendentes</button>
+          <button class="btn" id="p-copy-all">Copiar todos</button>
+        </div>
+        <label class="f" style="display:block;margin-top:10px;color:#aeb1c0">Cole aqui os links de afiliado gerados no Mercado Livre (um por linha):
+          <textarea class="paste" id="p-paste" placeholder="https://meli.la/..."></textarea>
+        </label>
+        <button class="send" id="p-apply">${ICON.send}<span>Aplicar links de afiliado em todos</span></button>
+        <div class="row">
+          <button class="btn" id="p-csv">Baixar CSV</button>
+          <button class="btn" id="p-json">Baixar JSON</button>
+        </div>
+        <p class="result" id="p-result" role="status"></p>
+      </div>
     </div>
 
     <div id="settings" class="settings" hidden>
@@ -110,7 +148,8 @@
   }
 
   // ---------- coleta automática (rolagem da própria página) ----------
-  const onCouponsRoute = () => location.pathname === "/cupons" || location.pathname.startsWith("/cupons/");
+  const onCouponsRoute = () => site === "oc" && (location.pathname === "/cupons" || location.pathname.startsWith("/cupons/"));
+  const panelVisible = () => site === "ml" || onCouponsRoute();
   function scrollables() {
     const out = [];
     for (const el of document.querySelectorAll("body *")) {
@@ -148,11 +187,132 @@
     window.scrollTo({ top: y, behavior: "instant" }); // devolve a página onde o usuário estava
     render();
   }
-  function maybeAutoStart() {
+  function maybeAutoStart(force) {
     if (!state.loaded || !state.settings.autoCollect || state.collecting || !onCouponsRoute()) return;
-    if (state.autoRoute === location.pathname) return;
+    if (!force && state.autoRoute === location.pathname) return; // `force`: chegou a 1ª resposta de uma captura vazia (ex.: depois de Limpar)
     state.autoRoute = location.pathname; // uma vez por entrada na lista
     collect();
+  }
+
+  // ---------- produtos do Mercado Livre ----------
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const brl = (n) => (typeof n === "number" ? n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "");
+  const setP = (text, tone) => { state.pMsg = { text: text || "", tone: tone || "" }; render(); };
+  async function loadProducts() {
+    try {
+      const r = await chrome.storage.local.get([PRODUCTS_KEY, BATCH_KEY]);
+      state.products = Array.isArray(r[PRODUCTS_KEY]) ? r[PRODUCTS_KEY] : [];
+      state.batch = Array.isArray(r[BATCH_KEY]) ? r[BATCH_KEY] : [];
+    } catch (_) { /* sem armazenamento: começa vazio */ }
+  }
+  async function saveProducts(list, batch) {
+    state.products = list;
+    const o = { [PRODUCTS_KEY]: list };
+    if (batch) { state.batch = batch; o[BATCH_KEY] = batch; }
+    try { await chrome.storage.local.set(o); } catch (_) { setP("Não foi possível salvar os produtos no navegador (armazenamento cheio?).", "err"); }
+  }
+  /** Percorre a página (como o usuário faria) para o Mercado Livre carregar fotos e cartões preguiçosos. */
+  async function scrollThrough() {
+    const step = Math.max(300, Math.floor(window.innerHeight * 0.8));
+    let y = 0;
+    for (let i = 0; i < 80 && !state.pStop; i++) {
+      window.scrollTo({ top: y, behavior: "instant" });
+      await sleep(160);
+      if (y + window.innerHeight >= document.documentElement.scrollHeight - 4) break;
+      y += step;
+    }
+    await sleep(300);
+  }
+  async function collectProducts() {
+    if (state.pCollecting) return;
+    state.pCollecting = true; state.pStop = false; setP("Coletando… percorrendo a página para carregar as fotos.");
+    const y = window.scrollY;
+    try {
+      await scrollThrough();
+      const where = location.origin + location.pathname;
+      const found = K.extractProducts(document, location.href, host).map((p) => ({ ...p, found_on: where }));
+      if (found.length === 0) setP("Nenhum produto encontrado nesta página. Abra uma busca, categoria ou oferta do Mercado Livre.", "warn");
+      else {
+        const r = K.mergeProducts(state.products, found, new Date().toISOString());
+        await saveProducts(r.list);
+        setP(`${found.length} produtos nesta página: ${r.added} novos, ${r.updated} atualizados. Vá à próxima página e colete de novo para acrescentar.`, "ok");
+      }
+    } catch (e) {
+      setP("Erro ao ler a página: " + (e && e.message ? e.message : "desconhecido"), "err");
+    }
+    state.pCollecting = false;
+    window.scrollTo({ top: y, behavior: "instant" });
+    render();
+  }
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (_) { /* tenta o método antigo */ }
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (_) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+  async function copyLinks(mode) {
+    const sel = K.linksFor(state.products, mode);
+    if (sel.urls.length === 0) { setP(mode === "all" ? "Não há produtos coletados." : "Não há produtos pendentes: todos já têm link de afiliado. Use “Copiar todos”.", "warn"); return; }
+    if (await copyText(sel.text)) {
+      await saveProducts(state.products, sel.ids); // guarda a ordem do lote para casar com os links de afiliado depois
+      setP(`${sel.urls.length} links copiados. Cole-os no gerador do Mercado Livre, gere os links de afiliado e cole o resultado aqui embaixo.`, "ok");
+    } else setP("O navegador bloqueou a cópia. Clique de novo ou use “Baixar CSV”.", "err");
+  }
+  async function applyLinks() {
+    const r = K.applyAffiliateLinks(state.products, $("p-paste").value, state.batch);
+    if (!r.ok) { setP(r.message, "err"); return; }
+    await saveProducts(r.products);
+    $("p-paste").value = "";
+    setP(r.message, "ok");
+  }
+  function download(name, mime, content) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([content], { type: mime }));
+    a.download = name; a.click(); URL.revokeObjectURL(a.href);
+  }
+  function renderProducts() {
+    const sm = K.summaryOf(state.products);
+    $("p-total").textContent = String(sm.total);
+    $("p-aff").textContent = String(sm.withAffiliate);
+    $("p-pend").textContent = String(sm.pending);
+    const onMl = site === "ml";
+    $("p-info").textContent = !onMl ? "Abra uma busca, categoria ou oferta do Mercado Livre para coletar produtos."
+      : sm.total ? `${sm.total} produtos guardados. ${sm.pending ? `Copie os ${sm.pending} links pendentes, gere os links de afiliado e cole-os aqui.` : "Todos já têm link de afiliado."}`
+      : "Pronta para coleta. Abra uma busca ou categoria e toque em coletar.";
+    const c = $("p-collect");
+    c.innerHTML = (state.pCollecting ? ICON.stop : ICON.play) + `<span>${state.pCollecting ? "Parar" : "Coletar produtos"}</span>`;
+    c.disabled = !onMl;
+    $("p-clear").disabled = state.pCollecting || sm.total === 0;
+    $("p-copy-pending").textContent = `Copiar pendentes (${sm.pending})`;
+    $("p-copy-all").textContent = `Copiar todos (${sm.total})`;
+    $("p-copy-pending").disabled = sm.pending === 0;
+    $("p-copy-all").disabled = sm.total === 0;
+    $("p-apply").disabled = sm.total === 0;
+    $("p-csv").disabled = $("p-json").disabled = sm.total === 0;
+    const m = state.pMsg;
+    $("p-result").textContent = m ? m.text : "";
+    $("p-result").className = "result" + (m && m.tone ? " " + m.tone : "");
+    const key = state.products.map((p) => p.id + (p.affiliate_url ? "+" : "")).join(",");
+    if (key === state.pListKey) return;
+    state.pListKey = key;
+    const list = $("p-list");
+    list.textContent = "";
+    if (!state.products.length) { const d = document.createElement("div"); d.className = "empty"; d.textContent = "Nada na lista ainda."; list.appendChild(d); return; }
+    for (const p of state.products.slice(-150).reverse()) {
+      const row = document.createElement("div"); row.className = "prod";
+      const img = document.createElement("img"); img.referrerPolicy = "no-referrer"; if (p.image) img.src = p.image; img.alt = "";
+      const t = document.createElement("div"); t.className = "t";
+      const b = document.createElement("b"); b.textContent = p.title || p.id; b.title = p.title || "";
+      const sm2 = document.createElement("small"); sm2.textContent = [brl(p.price), p.discount, p.free_shipping ? "frete grátis" : ""].filter(Boolean).join(" · ") || "sem preço";
+      t.append(b, sm2); row.append(img, t);
+      if (p.affiliate_url) { const ok = document.createElement("span"); ok.className = "ok"; ok.textContent = "AFILIADO ✓"; row.appendChild(ok); }
+      list.appendChild(row);
+    }
+    if (state.products.length > 150) { const m2 = document.createElement("div"); m2.className = "more"; m2.textContent = `Mostrando os 150 mais recentes de ${state.products.length}. O CSV traz todos.`; list.appendChild(m2); }
   }
 
   // ---------- envio ----------
@@ -194,8 +354,7 @@
   }
 
   function render() {
-    const show = onCouponsRoute();
-    host.style.display = show ? "" : "none";
+    host.style.display = panelVisible() ? "" : "none";
     const a = state.auth;
     $("dot").className = "dot" + (a.signedIn ? " ok" : "");
     $("status").textContent = a.signedIn ? `Conectado · ${a.email || "usuário"}${a.aal === "aal2" ? " (MFA)" : ""}` : a.mfaPending ? "Informe o código MFA" : "Não conectado";
@@ -204,19 +363,28 @@
     $("main").hidden = state.view !== "main";
     $("settings").hidden = state.view !== "settings";
 
+    $("tab-p").className = "tab" + (state.tab === "products" ? " on" : "");
+    $("tab-c").className = "tab" + (state.tab === "coupons" ? " on" : "");
+    $("tab-products").hidden = state.tab !== "products";
+    $("tab-coupons").hidden = state.tab !== "coupons";
+    renderProducts();
+
     const s = store.summary();
     const captures = store.list();
+    const here = site === "oc";
     $("n-items").textContent = String(s.itemsCaptured);
     $("n-ml").textContent = String(K.breakdown(captures).ml);
     $("n-pages").textContent = s.pagesExpected !== null ? `${s.pagesCaptured}/${s.pagesExpected}` : String(s.pagesCaptured);
-    $("info").textContent = K.infoText({ collecting: state.collecting, summary: s, outcome: state.outcome });
+    $("info").textContent = here ? K.infoText({ collecting: state.collecting, summary: s, outcome: state.outcome }) : "Para coletar cupons, abra https://ofertachina.com.br/cupons.";
+    const bk = K.breakdown(captures);
+    $("others").textContent = bk.other ? "Outras lojas (não serão importadas): " + bk.others.map((o) => `${o.name} ${o.count}`).join(" · ") : "";
     renderList(captures);
 
     const has = s.itemsCaptured > 0;
     const incomplete = has && !s.complete;
     const c = $("collect");
     c.innerHTML = (state.collecting ? ICON.stop : ICON.play) + `<span>${state.collecting ? "Parar" : has && !s.complete ? "Continuar coleta" : "Coletar cupons"}</span>`;
-    c.disabled = state.busy;
+    c.disabled = state.busy || !here;
     $("clear").disabled = state.busy || state.collecting || !has;
     $("partial-row").hidden = !incomplete;
     if (!incomplete) $("confirm-partial").checked = false;
@@ -232,9 +400,11 @@
     $("auto").checked = state.settings.autoCollect;
 
     const badge = $("badge");
-    badge.hidden = !has;
-    badge.textContent = String(s.itemsCaptured);
-    badge.className = "badge" + (s.complete ? " ok" : "");
+    const psum = K.summaryOf(state.products);
+    const count = here ? s.itemsCaptured : psum.total;
+    badge.hidden = !count;
+    badge.textContent = String(count);
+    badge.className = "badge" + ((here ? s.complete : psum.total > 0 && psum.pending === 0) ? " ok" : "");
   }
 
   // ---------- eventos ----------
@@ -248,6 +418,19 @@
   $("send").addEventListener("click", () => run("real"));
   $("confirm-real").addEventListener("change", render);
   $("confirm-partial").addEventListener("change", render);
+  $("tab-p").addEventListener("click", () => { state.tab = "products"; render(); });
+  $("tab-c").addEventListener("click", () => { state.tab = "coupons"; render(); });
+  $("p-collect").addEventListener("click", () => { if (state.pCollecting) state.pStop = true; else collectProducts(); });
+  $("p-clear").addEventListener("click", async () => {
+    const withAff = state.products.filter((p) => p.affiliate_url).length;
+    if (withAff && !window.confirm(`Apagar os ${state.products.length} produtos coletados (${withAff} já têm link de afiliado)?`)) return;
+    state.pListKey = ""; await saveProducts([], []); setP("Lista de produtos limpa.", "");
+  });
+  $("p-copy-pending").addEventListener("click", () => copyLinks("pending"));
+  $("p-copy-all").addEventListener("click", () => copyLinks("all"));
+  $("p-apply").addEventListener("click", applyLinks);
+  $("p-csv").addEventListener("click", () => download(`produtos-mercadolivre-${Date.now()}.csv`, "text/csv;charset=utf-8", K.toCsv(state.products)));
+  $("p-json").addEventListener("click", () => download(`produtos-mercadolivre-${Date.now()}.json`, "application/json", JSON.stringify(state.products, null, 2)));
   $("auto").addEventListener("change", () => { state.settings.autoCollect = $("auto").checked; saveSettings(); });
   $("logout").addEventListener("click", async () => { await send({ type: "collector:logout" }); setResult(""); setDetail(""); await refreshAuth(); });
   $("login").addEventListener("submit", async (e) => {
@@ -280,7 +463,23 @@
     URL.revokeObjectURL(a.href);
   });
 
-  bus.onChange(render);
+  if (bus) {
+    let prevItems = store.summary().itemsCaptured;
+    bus.onChange(() => {
+      const n = store.summary().itemsCaptured;
+      render();
+      if (prevItems === 0 && n > 0) maybeAutoStart(true); // 1ª resposta de uma captura vazia (abertura da lista ou depois de Limpar)
+      prevItems = n;
+    });
+  }
+  try { // mantém a lista igual entre abas do Mercado Livre (ex.: busca e gerador de afiliados)
+    chrome.storage.onChanged.addListener((ch, area) => {
+      if (area !== "local" || !(ch[PRODUCTS_KEY] || ch[BATCH_KEY])) return;
+      if (ch[PRODUCTS_KEY]) state.products = Array.isArray(ch[PRODUCTS_KEY].newValue) ? ch[PRODUCTS_KEY].newValue : [];
+      if (ch[BATCH_KEY]) state.batch = Array.isArray(ch[BATCH_KEY].newValue) ? ch[BATCH_KEY].newValue : [];
+      render();
+    });
+  } catch (_) { /* ignora */ }
   let lastPath = location.pathname;
   setInterval(() => { // só compara o endereço local (a lista é uma SPA); sem nenhuma rede
     if (location.pathname !== lastPath) { lastPath = location.pathname; if (!onCouponsRoute()) state.autoRoute = null; render(); maybeAutoStart(); }
@@ -291,6 +490,7 @@
   const mount = async () => {
     (document.body || document.documentElement).appendChild(host);
     await loadSettings();
+    await loadProducts();
     render();
     refreshAuth();
     maybeAutoStart();

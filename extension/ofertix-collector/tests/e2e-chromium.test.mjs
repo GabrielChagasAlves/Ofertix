@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { root, pageBody } from "./helpers.mjs";
@@ -142,4 +142,72 @@ test("Chromium + extensão: em outro site nada é injetado nem capturado", { ski
   } finally {
     await cleanup();
   }
+});
+
+test("Chromium + extensão no Mercado Livre: coleta produtos, copia os links e aplica os links de afiliado colados", { skip: !chromium, timeout: 120_000 }, async () => {
+  const { context, cleanup } = await launch();
+  const requests = [];
+  try {
+    await context.route("https://**/*", async (route) => {
+      const u = new URL(route.request().url());
+      requests.push(u.host);
+      if (u.host === "lista.mercadolivre.com.br") return route.fulfill({ contentType: "text/html", body: readFileSync(join(root, "tests/fixtures/ml-listing.html"), "utf8") });
+      return route.fulfill({ status: 204, body: "" }); // imagens e o resto: vazio
+    });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "https://lista.mercadolivre.com.br" }).catch(() => {});
+    const page = await context.newPage();
+    await page.goto("https://lista.mercadolivre.com.br/tenis");
+
+    // painel de produtos aparece sozinho; nada coletado ainda
+    await page.locator("#panel").waitFor();
+    assert.equal(await page.locator("#tab-products").isVisible(), true);
+    assert.equal(await page.locator("#p-total").textContent(), "0");
+    assert.equal(await page.locator("#p-copy-all").isDisabled(), true);
+    const before = requests.length;
+
+    // 1) coletar
+    await page.locator("#p-collect").click();
+    await page.locator("#p-total").filter({ hasText: "4" }).waitFor({ timeout: 30_000 });
+    assert.equal(await page.locator("#p-pend").textContent(), "4");
+    assert.equal(await page.locator("#p-list .prod").count(), 4);
+    assert.match(await page.locator("#p-list").textContent(), /Tênis Runner X Masculino Corrida/);
+    assert.match(await page.locator("#p-list").textContent(), /R\$\s?999,90/);
+
+    // 2) copiar todos os links (limpos) — o painel guarda a ordem do lote
+    await page.locator("#p-copy-all").click();
+    await page.locator("#p-result").filter({ hasText: "4 links copiados" }).waitFor();
+    const clip = await page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
+    if (clip !== null) {
+      const lines = clip.split("\n");
+      assert.equal(lines.length, 4);
+      assert.ok(lines.every((l) => /^https:\/\/[a-z.]*mercadolivre\.com\.br\/[^?#]*$/.test(l)), clip);
+    }
+
+    // 3) colar links de afiliado: quantidade errada => nada aplicado
+    await page.locator("#p-paste").fill("https://meli.la/AAA\nhttps://meli.la/BBB");
+    await page.locator("#p-apply").click();
+    await page.locator("#p-result").filter({ hasText: /colados 2 links/ }).waitFor();
+    assert.equal(await page.locator("#p-aff").textContent(), "0");
+
+    // 4) quantidade certa => aplicado na ordem do lote
+    await page.locator("#p-paste").fill("https://meli.la/AAA\nhttps://meli.la/BBB\nhttps://meli.la/CCC\nhttps://meli.la/DDD");
+    await page.locator("#p-apply").click();
+    await page.locator("#p-aff").filter({ hasText: "4" }).waitFor();
+    assert.equal(await page.locator("#p-pend").textContent(), "0");
+    assert.equal(await page.locator("#p-list .prod").first().locator("text=AFILIADO").count() > 0 || (await page.locator("#p-list").textContent()).includes("AFILIADO"), true);
+
+    // 5) exportar CSV com os links de afiliado
+    const [dl] = await Promise.all([page.waitForEvent("download"), page.locator("#p-csv").click()]);
+    const csv = readFileSync(await dl.path(), "utf8");
+    assert.match(csv, /link_afiliado/); assert.match(csv, /https:\/\/meli\.la\/AAA/);
+
+    // 6) a coleta é só leitura: nenhuma requisição saiu da extensão para o Supabase nem para a Ofertas da China
+    await page.waitForTimeout(500);
+    assert.ok(!requests.some((h) => /supabase|ofertachina/.test(h)), requests.join(","));
+    assert.ok(requests.length - before <= 12);
+
+    // a aba Cupons no Mercado Livre só mostra o aviso
+    await page.locator("#tab-c").click();
+    assert.match(await page.locator("#info").textContent(), /ofertachina\.com\.br\/cupons/);
+  } finally { await cleanup(); }
 });

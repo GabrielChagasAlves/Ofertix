@@ -1,0 +1,78 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+require("../lib/product-store.js");
+const K = globalThis.OfertixCollector;
+
+const P = (n, extra = {}) => ({ id: `MLB${100000000 + n}`, title: `Produto ${n}`, price: 10 * n, url: `https://www.mercadolivre.com.br/produto-${n}/p/MLB${100000000 + n}`, affiliate_url: null, ...extra });
+const NOW = "2026-12-03T12:00:00.000Z";
+
+test("links: id MLB, link limpo sem rastreio, clique desembrulhado, só Mercado Livre", () => {
+  assert.equal(K.mlId("/MLB-3456789012-nome-_JM"), "MLB3456789012");
+  assert.equal(K.mlId("/x/p/MLB19876543"), "MLB19876543");
+  assert.equal(K.mlId("/up/MLBU123456"), "MLBU123456");
+  assert.equal(K.mlId("/ofertas"), null);
+  assert.equal(K.canonicalUrl("https://www.mercadolivre.com.br/t/p/MLB19876543?a=1#polycard_client=x"), "https://www.mercadolivre.com.br/t/p/MLB19876543");
+  assert.equal(K.canonicalUrl("https://click1.mercadolivre.com.br/mclics/count?go=" + encodeURIComponent("https://www.mercadolivre.com.br/m/p/MLB777777777?z=1")), "https://www.mercadolivre.com.br/m/p/MLB777777777");
+  assert.equal(K.canonicalUrl("https://evil.com/MLB-3456789012-x"), null);
+  assert.equal(K.canonicalUrl("https://mercadolivre.com.br.evil.com/MLB-3456789012-x"), null);
+  assert.equal(K.canonicalUrl("javascript:alert(1)"), null);
+});
+
+test("mescla: não duplica, preserva o link de afiliado e a data da 1ª coleta, atualiza campos novos", () => {
+  const a = K.mergeProducts([], [P(1), P(2), P(1)], NOW); // repetido no mesmo lote
+  assert.equal(a.list.length, 2); assert.equal(a.added, 2);
+  const withAff = a.list.map((p) => (p.id === P(1).id ? { ...p, affiliate_url: "https://meli.la/aaa" } : p));
+  const b = K.mergeProducts(withAff, [P(1, { price: 7, title: "Novo nome" }), P(3)], "2026-12-04T00:00:00.000Z");
+  assert.equal(b.list.length, 3); assert.equal(b.added, 1); assert.equal(b.updated, 1);
+  const p1 = b.list.find((p) => p.id === P(1).id);
+  assert.equal(p1.affiliate_url, "https://meli.la/aaa"); assert.equal(p1.price, 7); assert.equal(p1.title, "Novo nome"); assert.equal(p1.collected_at, NOW);
+  // campo ausente na nova leitura não apaga o que já havia
+  const c = K.mergeProducts(b.list, [{ id: P(1).id, title: null, price: null }], NOW);
+  assert.equal(c.list.find((p) => p.id === P(1).id).price, 7);
+});
+
+test("copiar links: pendentes x todos, na ordem da lista, e guarda a ordem do lote", () => {
+  const list = [P(1, { affiliate_url: "https://meli.la/a" }), P(2), P(3)];
+  assert.deepEqual(K.linksFor(list, "pending").ids, [P(2).id, P(3).id]);
+  assert.equal(K.linksFor(list, "pending").text, `${P(2).url}\n${P(3).url}`);
+  assert.equal(K.linksFor(list, "all").urls.length, 3);
+});
+
+test("aplicar links de afiliado: por ordem do lote copiado (links curtos meli.la)", () => {
+  const list = [P(1), P(2), P(3)];
+  const batch = K.linksFor(list, "all").ids;
+  const r = K.applyAffiliateLinks(list, "https://meli.la/AAA\nhttps://meli.la/BBB\r\nhttps://meli.la/CCC\n", batch);
+  assert.equal(r.ok, true); assert.equal(r.mode, "order"); assert.equal(r.applied, 3);
+  assert.deepEqual(r.products.map((p) => p.affiliate_url), ["https://meli.la/AAA", "https://meli.la/BBB", "https://meli.la/CCC"]);
+  assert.equal(list[0].affiliate_url, null); // não altera a lista original
+});
+
+test("aplicar por código do produto quando os links trazem o id (ordem embaralhada não importa)", () => {
+  const list = [P(1), P(2)];
+  const r = K.applyAffiliateLinks(list, `https://www.mercadolivre.com.br/x/p/${P(2).id}?matt_tool=1\nhttps://www.mercadolivre.com.br/y/p/${P(1).id}?matt_tool=1`, []);
+  assert.equal(r.ok, true); assert.equal(r.mode, "id");
+  assert.match(r.products[0].affiliate_url, new RegExp(P(1).id));
+  assert.match(r.products[1].affiliate_url, new RegExp(P(2).id));
+});
+
+test("aplicar: qualquer dúvida => nada é aplicado", () => {
+  const list = [P(1), P(2), P(3)];
+  const batch = list.map((p) => p.id);
+  const none = (r) => { assert.equal(r.ok, false); assert.equal(r.applied, 0); assert.deepEqual(r.products, list); return r.message; };
+  assert.match(none(K.applyAffiliateLinks(list, "sem links aqui", batch)), /Nenhum link/);
+  assert.match(none(K.applyAffiliateLinks(list, "https://meli.la/A\nhttps://meli.la/B", batch)), /colados 2 links.*tinha 3/);
+  assert.match(none(K.applyAffiliateLinks(list, "https://meli.la/A\nhttps://meli.la/B\nhttps://meli.la/B", batch)), /repetidos/);
+  assert.match(none(K.applyAffiliateLinks(list, "https://meli.la/A\nhttps://phishing.example/B\nhttps://meli.la/C", batch)), /não parecem links do Mercado Livre/);
+  assert.match(none(K.applyAffiliateLinks(list, "http://meli.la/A\nhttps://meli.la/B\nhttps://meli.la/C", batch)), /não parecem/); // só https
+  assert.match(none(K.applyAffiliateLinks(list, "https://meli.la/A\nhttps://meli.la/B\nhttps://meli.la/C", [])), /Copie primeiro/);
+});
+
+test("CSV: separador ;, BOM, aspas escapadas e colunas esperadas", () => {
+  const csv = K.toCsv([P(1, { title: 'Tênis "Pro"; azul', affiliate_url: "https://meli.la/A", old_price: 20, discount: "50% OFF", free_shipping: true, image: "https://img/x.webp" })]);
+  assert.ok(csv.startsWith("﻿id;titulo;preco;preco_anterior;desconto;frete_gratis;link;link_afiliado;imagem"));
+  assert.match(csv, /"Tênis ""Pro""; azul"/);
+  assert.match(csv, /;sim;/);
+  assert.deepEqual(K.summaryOf([P(1, { affiliate_url: "https://meli.la/A" }), P(2)]), { total: 2, withAffiliate: 1, pending: 1 });
+});

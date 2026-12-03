@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Ofertix Collector",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Captura os cupons que a página da Ofertas da China já carrega e os envia, para revisão, ao Ofertix.",
   "permissions": [
     "storage"
@@ -9,7 +9,9 @@
   "host_permissions": [
     "https://ofertachina.com.br/*",
     "https://*.ofertachina.com.br/*",
-    "https://pndbombvfrxpyqnraqsy.supabase.co/*"
+    "https://pndbombvfrxpyqnraqsy.supabase.co/*",
+    "https://mercadolivre.com.br/*",
+    "https://*.mercadolivre.com.br/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -36,6 +38,7 @@
       ],
       "js": [
         "lib/capture-store.js",
+        "lib/product-store.js",
         "lib/view.js",
         "lib/auto-scroll.js",
         "content.js",
@@ -43,6 +46,22 @@
         "ui/panel.js"
       ],
       "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://mercadolivre.com.br/*",
+        "https://*.mercadolivre.com.br/*"
+      ],
+      "js": [
+        "lib/capture-store.js",
+        "lib/product-store.js",
+        "lib/ml-extract.js",
+        "lib/view.js",
+        "ui/panel-style.js",
+        "ui/panel.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
     }
   ]
 }

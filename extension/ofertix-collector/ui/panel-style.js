@@ -18,8 +18,9 @@ header { display: flex; align-items: center; gap: 10px; }
 .icon-btn { width: 30px; height: 30px; border: 0; background: transparent; color: #9a9db0; border-radius: 8px; cursor: pointer; display: grid; place-items: center; }
 .icon-btn:hover { background: #22242e; color: #fff; }
 .icon-btn svg { width: 16px; height: 16px; }
-.tabs { margin-top: 12px; display: grid; grid-template-columns: 1fr; background: #1b1d26; border: 1px solid #2a2c37; border-radius: 12px; padding: 4px; }
-.tab { display: flex; justify-content: center; align-items: center; gap: 7px; padding: 8px; border-radius: 9px; background: #262935; font-weight: 600; color: #fff; }
+.tabs { margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: #1b1d26; border: 1px solid #2a2c37; border-radius: 12px; padding: 4px; }
+.tab { display: flex; justify-content: center; align-items: center; gap: 7px; padding: 8px; border-radius: 9px; border: 0; background: transparent; font: inherit; font-weight: 600; color: #8d90a0; cursor: pointer; }
+.tab.on { background: #262935; color: #fff; }
 .tab svg { width: 15px; height: 15px; }
 .info { display: flex; gap: 8px; margin: 12px 2px 10px; color: #aeb1c0; }
 .info svg { width: 15px; height: 15px; flex: none; margin-top: 2px; color: #8d90a0; }
@@ -51,6 +52,14 @@ pre.detail { margin: 8px 0 0; padding: 8px; max-height: 140px; overflow: auto; b
 .settings h3 { margin: 14px 0 6px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #8d90a0; }
 .settings label.f { display: block; margin: 8px 0; color: #aeb1c0; }
 .settings input[type=email], .settings input[type=password], .settings input.code { width: 100%; margin-top: 3px; padding: 9px 10px; background: #1b1d26; border: 1px solid #2a2c37; border-radius: 9px; color: #fff; font: inherit; }
+.prod { padding: 7px 10px; border-bottom: 1px solid #22242e; display: flex; gap: 9px; align-items: center; }
+.prod:last-child { border-bottom: 0; }
+.prod img { width: 38px; height: 38px; object-fit: cover; border-radius: 8px; background: #22242e; flex: none; }
+.prod .t { flex: 1; min-width: 0; }
+.prod .t b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prod .t small { color: #8d90a0; }
+.prod .ok { color: #3fb950; font-size: 11px; font-weight: 700; flex: none; }
+textarea.paste { width: 100%; min-height: 72px; margin-top: 4px; padding: 9px 10px; resize: vertical; background: #1b1d26; border: 1px solid #2a2c37; border-radius: 9px; color: #fff; font: 12px ui-monospace, Menlo, Consolas, monospace; }
 .fab { width: 48px; height: 48px; border-radius: 15px; border: 1px solid #2a2c37; background: #14151b; cursor: pointer; display: grid; place-items: center; box-shadow: 0 10px 30px rgba(0,0,0,.5); position: relative; }
 .fab .logo { width: 34px; height: 34px; }
 .fab .badge { position: absolute; top: -6px; right: -6px; min-width: 20px; padding: 1px 5px; border-radius: 99px; background: #f1b43c; color: #14151b; font-weight: 700; font-size: 11px; text-align: center; }

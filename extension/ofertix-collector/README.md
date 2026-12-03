@@ -1,4 +1,4 @@
-# Ofertix Collector — Cupons (extensão Chrome, Manifest V3)
+# Ofertix Collector — Cupons e Produtos (extensão Chrome, Manifest V3) — v0.3.0
 
 Captura os cupons que a **própria página** da Ofertas da China (`https://ofertachina.com.br/cupons`) já carrega e os
 envia ao Ofertix, onde ficam **em revisão** (`pending_review`) — nunca são publicados nem vão para o Telegram.
@@ -51,17 +51,39 @@ select source_key, enabled from public.coupon_sources;                  -- ofert
 select count(*) from public.coupon_publications;                        -- nenhuma fila de cupom criada pela extensão
 ```
 
+## Aba Produtos (Mercado Livre)
+
+O painel tem duas abas: **Produtos** (aparece nas páginas do Mercado Livre) e **Cupons** (Ofertas da China). No Mercado Livre a
+aba Cupons só mostra um aviso; na Ofertas da China a aba Produtos só mostra um aviso.
+
+1. Abra uma **busca, categoria ou página de ofertas** do Mercado Livre (`*.mercadolivre.com.br`). O painel aparece no canto.
+2. **Coletar produtos**: o painel rola a página (para carregar as fotos) e lê o que já está na tela: foto, nome, preço,
+   preço anterior, desconto, frete grátis e **link limpo** (sem rastreio). Produtos repetidos contam uma vez.
+   Para mais produtos, vá à próxima página do Mercado Livre e colete de novo: a lista **acumula** (fica guardada no navegador).
+3. **Copiar pendentes (N)** ou **Copiar todos (N)**: copia os links, um por linha. A ordem fica guardada.
+4. Cole os links no **Gerador de produtos recomendados** do Mercado Livre (central de afiliados), com sua etiqueta, e clique em *Gerar*.
+5. Copie os links gerados (`meli.la/...`), volte ao painel, cole na caixa e clique em **Aplicar links de afiliado**.
+   - Se você colar **a mesma quantidade** de links que copiou, eles são aplicados **na mesma ordem**.
+   - Se os links trouxerem o código do produto (MLB…), o casamento é pelo código.
+   - Qualquer dúvida (quantidade diferente, link repetido, endereço que não seja do Mercado Livre) → **nada é aplicado** e o painel explica.
+6. **Baixar CSV** (separador `;`, abre no Excel, com coluna `link_afiliado`) ou **Baixar JSON**. **Limpar** apaga a lista (pede confirmação se há links de afiliado).
+
+A coleta **só lê a página aberta**: não clica em anúncios, não abre outras páginas e não envia nada para lugar nenhum.
+Os produtos **não são enviados ao Ofertix** por esta extensão (o contrato dessa API não foi definido): use CSV/JSON.
+
 ## O que cada arquivo faz
 
 | Arquivo | Função |
 |---|---|
-| `manifest.json` | Declara a extensão (MV3): em quais páginas entra (só `ofertachina.com.br`), os scripts, as permissões mínimas (`storage`) e os endereços permitidos (Ofertas da China e o Supabase do Ofertix). |
+| `manifest.json` | Declara a extensão (MV3): em quais páginas entra (`ofertachina.com.br` e `*.mercadolivre.com.br`), os scripts, as permissões mínimas (`storage`) e os endereços permitidos (Ofertas da China, Mercado Livre e o Supabase do Ofertix). |
 | `page-interceptor.js` | Roda **dentro da página** da Ofertas da China. Só **lê**: copia as respostas JSON de `/api/coupons` que o site já recebeu e as repassa à extensão. Não altera a página nem faz requisições. |
 | `content.js` | Recebe o que o interceptador copiou, guarda por página (`skip`) sem duplicar e avisa o painel. Clique no ícone da barra = mostrar/ocultar painel. |
 | `ui/panel.js` | O **painel flutuante** (interface igual à do Ofertix Collector): cartões, botões, lista de cupons, login, minimizar, e a coleta automática (rolagem da página). |
 | `ui/panel-style.js` | O visual do painel (tema escuro), isolado num Shadow DOM para não misturar com o CSS do site. |
 | `lib/auto-scroll.js` | A lógica da coleta automática: rola até o fim, “sacode” a página e usa o botão “ver mais” se existir; para quando completa, quando nada novo carrega (3 tentativas), após 2 min, ou se você clicar em Parar. |
 | `lib/capture-store.js` | Guarda as páginas capturadas e decide se a captura está **completa** (mesmas regras do servidor: lotes 0, 50, 100…, itens por lote, `total` e `per_page` iguais). Um HTTP 200 sozinho nunca vale como completa. |
+| `lib/product-store.js` | Regras da lista de produtos: link limpo e código MLB, mescla sem duplicar (preserva o link de afiliado), copiar pendentes/todos, aplicar links de afiliado (por código ou pela ordem do lote, só hosts do Mercado Livre) e gerar CSV. |
+| `lib/ml-extract.js` | Lê os produtos da página do Mercado Livre (cartões da busca e página de produto): foto, nome, preço, desconto, frete e link. Só leitura. |
 | `lib/view.js` | Textos e contagens do painel (estado, mensagem principal, relatório do servidor, quantos são Mercado Livre). |
 | `lib/guard.js` | Regras de envio: sem login nada é enviado; envio real exige confirmação; captura incompleta exige outra confirmação; mesmo conteúdo não é reenviado. |
 | `lib/digest.js` | Impressão digital do conteúdo capturado (muda se qualquer campo de qualquer cupom mudar), usada contra envio duplicado. |
@@ -101,6 +123,10 @@ npm run test:collector
 Os testes do Chromium simulam a Ofertas da China e o Supabase por interceptação de rede (nenhuma requisição real).
 
 ## Limitações conhecidas
+- **Produtos: não testei no site real do Mercado Livre** (sem acesso daqui). A leitura foi validada em páginas de exemplo que
+  imitam os layouts da busca (cartão novo e antigo, anúncio patrocinado, página de produto). Se o Mercado Livre mudar o HTML ou
+  algum campo vier vazio, me envie a página (Salvar como…) e eu ajusto. Campos que não forem achados ficam vazios, nunca inventados.
+- A coleta de produtos é por página: para várias páginas, colete uma a uma (a lista acumula).
 - Validado com a resposta real que você exportou (292 cupons, 6 páginas, 230 do Mercado Livre) e com uma página simulada;
   o botão “ver mais” e a rolagem em contêineres internos são tentativas genéricas, pois não vi o HTML real do site.
 - A captura vive na aba: recarregar a página reinicia a contagem (a coleta automática roda de novo).

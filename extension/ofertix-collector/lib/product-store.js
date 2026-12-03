@@ -1,0 +1,120 @@
+// Produtos coletados no Mercado Livre: normalização de links, mescla sem duplicar, cópia dos links e aplicação em lote
+// dos links de afiliado. Puro (sem DOM nem chrome.*) e testável em Node.
+(function (root) {
+  "use strict";
+
+  const ML_HOST = /(^|\.)mercadolivre\.com\.br$/i;
+  const AFFILIATE_HOST = /(^|\.)(meli\.la|mercadolivre\.com\.br|mercadolibre\.com)$/i;
+
+  /** MLB123456789 (anúncio), MLB19876543 (catálogo) ou MLBU123456 (produto de usuário). */
+  function mlId(text) {
+    const m = /(MLBU?)-?(\d{6,})/i.exec(String(text || ""));
+    return m ? (m[1] + m[2]).toUpperCase() : null;
+  }
+
+  /** Link limpo do produto (https, sem parâmetros de rastreio nem #). Links de clique (click1…?go=) são desembrulhados. */
+  function canonicalUrl(href, base) {
+    let u;
+    try { u = new URL(href, base || "https://www.mercadolivre.com.br/"); } catch (_) { return null; }
+    if (/^click\d*\./i.test(u.hostname) && u.searchParams.get("go")) {
+      try { u = new URL(u.searchParams.get("go")); } catch (_) { return null; }
+    }
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    if (!ML_HOST.test(u.hostname) || !mlId(u.pathname)) return null;
+    return `https://${u.hostname}${u.pathname}`;
+  }
+
+  function parseLinks(text) {
+    const out = [];
+    for (const m of String(text || "").matchAll(/https?:\/\/[^\s<>"']+/gi)) out.push(m[0].replace(/[),.;]+$/, ""));
+    return out;
+  }
+
+  function isAffiliateUrl(url) {
+    try {
+      const u = new URL(url);
+      return u.protocol === "https:" && AFFILIATE_HOST.test(u.hostname);
+    } catch (_) { return false; }
+  }
+
+  const keep = (next, prev) => (next === undefined || next === null || next === "" ? prev : next);
+
+  /** Junta os produtos novos aos já coletados (chave = id do anúncio). Nunca apaga o link de afiliado já aplicado. */
+  function mergeProducts(existing, incoming, nowIso) {
+    const list = existing.map((p) => ({ ...p }));
+    const byId = new Map(list.map((p) => [p.id, p]));
+    let added = 0, updated = 0;
+    for (const p of incoming) {
+      if (!p || !p.id) continue;
+      const cur = byId.get(p.id);
+      if (!cur) {
+        const fresh = { affiliate_url: null, ...p, collected_at: nowIso };
+        list.push(fresh); byId.set(p.id, fresh); added++;
+      } else {
+        const before = JSON.stringify(cur);
+        for (const k of ["title", "image", "price", "old_price", "discount", "free_shipping", "url", "found_on"]) cur[k] = keep(p[k], cur[k]);
+        cur.updated_at = nowIso;
+        if (JSON.stringify({ ...cur, updated_at: undefined }) !== JSON.stringify({ ...JSON.parse(before), updated_at: undefined })) updated++;
+      }
+    }
+    return { list, added, updated };
+  }
+
+  function summaryOf(products) {
+    const withAffiliate = products.filter((p) => p.affiliate_url).length;
+    return { total: products.length, withAffiliate, pending: products.length - withAffiliate };
+  }
+
+  /** Links para colar no gerador do Mercado Livre. `pending`: só os sem link de afiliado. Devolve também a ordem (lote). */
+  function linksFor(products, mode) {
+    const sel = mode === "all" ? products : products.filter((p) => !p.affiliate_url);
+    return { ids: sel.map((p) => p.id), urls: sel.map((p) => p.url), text: sel.map((p) => p.url).join("\n") };
+  }
+
+  /**
+   * Aplica de uma vez os links de afiliado colados. Duas formas, ambas verificadas:
+   *  1) por id: todos os links trazem o id MLB de um produto coletado;
+   *  2) por ordem: a quantidade colada é exatamente a do último lote copiado (links curtos meli.la não trazem o id).
+   * Qualquer dúvida (link estranho, repetido, quantidade diferente) => NADA é aplicado.
+   */
+  function applyAffiliateLinks(products, text, batchIds) {
+    const urls = parseLinks(text);
+    if (urls.length === 0) return { ok: false, applied: 0, products, message: "Nenhum link foi encontrado no texto colado." };
+    const bad = urls.filter((u) => !isAffiliateUrl(u));
+    if (bad.length) return { ok: false, applied: 0, products, message: `${bad.length} link(s) não parecem links do Mercado Livre/afiliados (ex.: ${bad[0].slice(0, 60)}). Nada foi aplicado.` };
+    if (new Set(urls).size !== urls.length) return { ok: false, applied: 0, products, message: "Há links repetidos na lista colada. Nada foi aplicado." };
+
+    const known = new Set(products.map((p) => p.id));
+    const ids = urls.map((u) => mlId(u));
+    let pairs;
+    let mode;
+    if (ids.every((id) => id && known.has(id)) && new Set(ids).size === ids.length) {
+      pairs = urls.map((u, i) => [ids[i], u]); mode = "id";
+    } else {
+      const batch = (batchIds || []).filter((id) => known.has(id));
+      if (!batch.length) return { ok: false, applied: 0, products, message: "Copie primeiro os links dos produtos (botão Copiar), gere os links de afiliado e cole-os aqui." };
+      if (batch.length !== urls.length) {
+        return { ok: false, applied: 0, products, message: `Foram colados ${urls.length} links, mas o último lote copiado tinha ${batch.length} produtos. Nada foi aplicado (a ordem não pode ser garantida).` };
+      }
+      pairs = batch.map((id, i) => [id, urls[i]]); mode = "order";
+    }
+    const map = new Map(pairs);
+    const next = products.map((p) => (map.has(p.id) ? { ...p, affiliate_url: map.get(p.id) } : p));
+    return { ok: true, applied: pairs.length, mode, products: next, message: `${pairs.length} links de afiliado aplicados (${mode === "id" ? "pelo código do produto" : "pela ordem do lote copiado"}).` };
+  }
+
+  const csvCell = (v) => {
+    const s = v === null || v === undefined ? "" : String(v);
+    return /[",\n\r;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  /** CSV com separador ";" (Excel pt-BR) e BOM UTF-8. */
+  function toCsv(products) {
+    const head = ["id", "titulo", "preco", "preco_anterior", "desconto", "frete_gratis", "link", "link_afiliado", "imagem"];
+    const rows = products.map((p) => [p.id, p.title, p.price, p.old_price, p.discount, p.free_shipping ? "sim" : "", p.url, p.affiliate_url, p.image].map(csvCell).join(";"));
+    return "﻿" + [head.join(";"), ...rows].join("\r\n");
+  }
+
+  const api = { mlId, canonicalUrl, parseLinks, isAffiliateUrl, mergeProducts, summaryOf, linksFor, applyAffiliateLinks, toCsv };
+  root.OfertixCollector = Object.assign(root.OfertixCollector || {}, api);
+  if (typeof module !== "undefined" && module.exports) module.exports = root.OfertixCollector;
+})(typeof globalThis !== "undefined" ? globalThis : self);

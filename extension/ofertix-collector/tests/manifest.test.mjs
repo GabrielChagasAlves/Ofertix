@@ -22,25 +22,32 @@ test("manifest MV3 válido e todos os arquivos referenciados existem", () => {
 });
 
 test("captura automática: scripts injetados só na Ofertas da China, em document_start, sem botão para iniciar", () => {
-  assert.equal(manifest.content_scripts.length, 2);
-  for (const cs of manifest.content_scripts) {
+  assert.equal(manifest.content_scripts.length, 3); // Ofertas da China (interceptador + painel) e Mercado Livre (produtos)
+  for (const cs of manifest.content_scripts.slice(0, 2)) {
     assert.equal(cs.run_at, "document_start");
     assert.ok(cs.matches.some((p) => toRe(p).test("https://ofertachina.com.br/cupons")));
     assert.ok(cs.matches.some((p) => toRe(p).test("https://www.ofertachina.com.br/cupons")));
     assert.ok(!cs.matches.some((p) => toRe(p).test("https://exemplo.com/cupons")));
     assert.ok(!cs.matches.some((p) => toRe(p).test("http://ofertachina.com.br/cupons"))); // só https
   }
-  const [main, isolated] = manifest.content_scripts;
+  const [main, isolated, ml] = manifest.content_scripts;
+  // Mercado Livre: só https e só *.mercadolivre.com.br; o painel de produtos entra com a página pronta (document_idle)
+  assert.equal(ml.run_at, "document_idle");
+  assert.ok(ml.matches.some((p) => toRe(p).test("https://lista.mercadolivre.com.br/tenis")));
+  assert.ok(ml.matches.some((p) => toRe(p).test("https://www.mercadolivre.com.br/afiliados")));
+  assert.ok(!ml.matches.some((p) => toRe(p).test("https://mercadolivre.evil.com/x")));
+  assert.ok(!ml.matches.some((p) => toRe(p).test("http://www.mercadolivre.com.br/x")));
+  assert.deepEqual(ml.js, ["lib/capture-store.js", "lib/product-store.js", "lib/ml-extract.js", "lib/view.js", "ui/panel-style.js", "ui/panel.js"]);
   assert.equal(main.world, "MAIN");
   assert.deepEqual(main.js, ["page-interceptor.js"]);
   assert.equal(isolated.world, undefined);
-  assert.deepEqual(isolated.js, ["lib/capture-store.js", "lib/view.js", "lib/auto-scroll.js", "content.js", "ui/panel-style.js", "ui/panel.js"]);
+  assert.deepEqual(isolated.js, ["lib/capture-store.js", "lib/product-store.js", "lib/view.js", "lib/auto-scroll.js", "content.js", "ui/panel-style.js", "ui/panel.js"]);
   assert.ok(!/click|button|addEventListener\(\s*["']click/i.test(read("content.js") + read("page-interceptor.js")));
 });
 
-test("permissões mínimas: sem <all_urls>, sem scripting/webRequest/cookies; hosts só Ofertas da China e o Supabase do Ofertix", () => {
+test("permissões mínimas: sem <all_urls>, sem scripting/webRequest/cookies; hosts só Ofertas da China, Mercado Livre e o Supabase do Ofertix", () => {
   assert.deepEqual(manifest.permissions, ["storage"]);
-  assert.deepEqual(manifest.host_permissions.sort(), ["https://*.ofertachina.com.br/*", "https://ofertachina.com.br/*", "https://pndbombvfrxpyqnraqsy.supabase.co/*"]);
+  assert.deepEqual([...manifest.host_permissions].sort(), ["https://*.mercadolivre.com.br/*", "https://*.ofertachina.com.br/*", "https://mercadolivre.com.br/*", "https://ofertachina.com.br/*", "https://pndbombvfrxpyqnraqsy.supabase.co/*"]);
   assert.ok(!JSON.stringify(manifest).includes("<all_urls>"));
   assert.equal(manifest.web_accessible_resources, undefined);
 });
@@ -87,4 +94,12 @@ test("o backend publicado fixa pending_review e verifica JWT + coupons.import (c
   assert.match(edge, /const PERMISSION = "coupons\.import"/);
   assert.match(edge, /const allowPartial = payload\?\.allow_partial === true/);
   assert.match(edge, /holdIncomplete: !allowPartial/);
+});
+
+test("coleta de produtos do Mercado Livre só lê a página: sem rede, sem navegação automática e sem cliques em anúncios", () => {
+  for (const f of ["lib/ml-extract.js", "lib/product-store.js"]) {
+    assert.doesNotMatch(read(f), /\bfetch\(|XMLHttpRequest|sendBeacon|\.click\(\)|location\s*=|window\.open/, f);
+  }
+  // o painel só clica em "ver mais" da lista de cupons (Ofertas da China); nunca em links/anúncios do Mercado Livre
+  assert.doesNotMatch(read("ui/panel.js"), /mercadolivre[^\n]*\.click\(/i);
 });
