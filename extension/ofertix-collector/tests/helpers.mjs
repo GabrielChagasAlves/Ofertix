@@ -3,7 +3,7 @@ const require = createRequire(import.meta.url);
 export const root = new URL("..", import.meta.url).pathname;
 // Os módulos são scripts clássicos (carregáveis por <script>/importScripts); em Node entram por require.
 export const K = (() => {
-  for (const f of ["capture-store", "digest", "guard", "auth", "api", "view"]) require(`../lib/${f}.js`);
+  for (const f of ["capture-store", "digest", "guard", "auth", "api", "view", "auto-scroll"]) require(`../lib/${f}.js`);
   return globalThis.OfertixCollector;
 })();
 export const TOTAL = 176, PER = 50;

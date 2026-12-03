@@ -33,3 +33,13 @@ test("relatório mostra captura, motivos, contagens e ignorados", () => {
   assert.match(txt, /gravou: não/);
   assert.equal(K.reportText(null), "");
 });
+
+test("painel: contagem por loja e mensagem principal", () => {
+  const b = K.breakdown([{ body: { items: [{ store: { slug: "mercadolivre" }, code: "A" }, { store: { slug: "aliexpress" } }, { store: null }, null] } }]);
+  assert.equal(b.total, 3); assert.equal(b.ml, 1); assert.equal(b.other, 2); assert.equal(b.mlItems.length, 1);
+  assert.match(K.infoText({ collecting: false, summary: { itemsCaptured: 0 }, outcome: null }), /Pronta para coleta/);
+  assert.match(K.infoText({ collecting: true, summary: { pagesCaptured: 2, pagesExpected: 6, itemsCaptured: 100 } }), /Coletando.*2 de 6/);
+  assert.match(K.infoText({ collecting: false, summary: { itemsCaptured: 292, pagesCaptured: 6, complete: true, issues: [] } }), /Captura completa: 292/);
+  assert.match(K.infoText({ collecting: false, summary: { itemsCaptured: 50, complete: false, issues: ["Faltam os offsets skip=50"] }, outcome: "idle" }), /incompleta.*parou de carregar/);
+  assert.match(K.infoText({ collecting: false, summary: { itemsCaptured: 0 }, outcome: "no_response" }), /não carregou cupons/);
+});

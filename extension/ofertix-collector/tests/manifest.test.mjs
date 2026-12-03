@@ -7,7 +7,7 @@ import { root } from "./helpers.mjs";
 const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
 const read = (p) => readFileSync(join(root, p), "utf8");
 const walk = (d) => readdirSync(join(root, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === "tests" ? [] : walk(join(d, e.name))) : [join(d, e.name)]));
-const sources = ["background.js", "content.js", "page-interceptor.js", "config.js", ...walk("lib"), ...walk("popup")].filter((f) => /\.(js|html)$/.test(f));
+const sources = ["background.js", "content.js", "page-interceptor.js", "config.js", ...walk("lib"), ...walk("ui")].filter((f) => /\.(js|html)$/.test(f));
 
 const toRe = (p) => new RegExp("^" + p.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$");
 
@@ -15,11 +15,10 @@ test("manifest MV3 válido e todos os arquivos referenciados existem", () => {
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.name, "Ofertix Collector");
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
-  const files = [manifest.background.service_worker, manifest.action.default_popup, ...manifest.content_scripts.flatMap((c) => c.js)];
+  const files = [manifest.background.service_worker, ...manifest.content_scripts.flatMap((c) => c.js)];
   for (const f of files) assert.ok(existsSync(join(root, f)), `arquivo ausente: ${f}`);
-  assert.ok(existsSync(join(root, "popup/popup.css")));
-  // o popup referencia scripts relativos que existem
-  for (const m of read("popup/popup.html").matchAll(/(?:src|href)="([^"]+)"/g)) assert.ok(existsSync(join(root, "popup", m[1])), `popup referencia ${m[1]}`);
+  assert.equal(manifest.action.default_popup, undefined); // a interface é o painel flutuante, não um popup
+  assert.ok(!existsSync(join(root, "popup")));
 });
 
 test("captura automática: scripts injetados só na Ofertas da China, em document_start, sem botão para iniciar", () => {
@@ -35,12 +34,12 @@ test("captura automática: scripts injetados só na Ofertas da China, em documen
   assert.equal(main.world, "MAIN");
   assert.deepEqual(main.js, ["page-interceptor.js"]);
   assert.equal(isolated.world, undefined);
-  assert.deepEqual(isolated.js, ["lib/capture-store.js", "content.js"]);
+  assert.deepEqual(isolated.js, ["lib/capture-store.js", "lib/view.js", "lib/auto-scroll.js", "content.js", "ui/panel-style.js", "ui/panel.js"]);
   assert.ok(!/click|button|addEventListener\(\s*["']click/i.test(read("content.js") + read("page-interceptor.js")));
 });
 
 test("permissões mínimas: sem <all_urls>, sem scripting/webRequest/cookies; hosts só Ofertas da China e o Supabase do Ofertix", () => {
-  assert.deepEqual(manifest.permissions.sort(), ["storage", "tabs"]);
+  assert.deepEqual(manifest.permissions, ["storage"]);
   assert.deepEqual(manifest.host_permissions.sort(), ["https://*.ofertachina.com.br/*", "https://ofertachina.com.br/*", "https://pndbombvfrxpyqnraqsy.supabase.co/*"]);
   assert.ok(!JSON.stringify(manifest).includes("<all_urls>"));
   assert.equal(manifest.web_accessible_resources, undefined);
@@ -69,9 +68,10 @@ test("sem polling nem consulta própria à Ofertas da China: só o interceptador
   // o único fetch do background/lib vai para o Supabase (auth e a função de importação)
   const bg = read("background.js") + read("lib/api.js") + read("lib/auth.js");
   assert.match(bg, /supabaseUrl|baseUrl/);
-  // o setInterval do popup só lê o estado local (mensagem para o background), sem rede
-  const popup = read("popup/popup.js");
-  assert.doesNotMatch(popup, /\bfetch\(/);
+  // o painel não faz rede: só fala com o background (login e envio) e rola a própria página
+  const panel = read("ui/panel.js");
+  assert.doesNotMatch(panel, /\bfetch\(|XMLHttpRequest|sendBeacon/);
+  assert.doesNotMatch(panel, /innerHTML\s*=\s*[^;]*(?:it\.|r\.message|\.description|\.code)/); // dados externos só por textContent
 });
 
 test("cupons nunca saem de pending_review: a extensão não envia nem escreve status de cupom", () => {

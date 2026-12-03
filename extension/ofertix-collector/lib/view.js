@@ -38,7 +38,34 @@
     return lines.join("\n");
   }
 
-  const api = { captureState, STATE_LABEL: LABEL, resultTone, reportText };
+  /** Contagem por loja (store.slug) do que foi capturado; o servidor só importa Mercado Livre. */
+  function breakdown(captures) {
+    let total = 0, ml = 0;
+    const ml_items = [];
+    for (const c of captures || []) {
+      for (const it of (c && c.body && Array.isArray(c.body.items) ? c.body.items : [])) {
+        if (!it || typeof it !== "object") continue;
+        total++;
+        if (it.store && it.store.slug === "mercadolivre") { ml++; ml_items.push(it); }
+      }
+    }
+    return { total, ml, other: total - ml, mlItems: ml_items };
+  }
+
+  /** Mensagem principal do painel. `outcome` é o resultado da última coleta automática. */
+  function infoText(ctx) {
+    const s = ctx.summary;
+    if (ctx.collecting) return `Coletando… rolando a página para carregar os cupons${s && s.pagesExpected ? ` (${s.pagesCaptured} de ${s.pagesExpected} páginas)` : ""}.`;
+    if (s && s.itemsCaptured > 0) {
+      if (s.complete) return `Captura completa: ${s.itemsCaptured} cupons em ${s.pagesCaptured} páginas.`;
+      const why = { idle: "a página parou de carregar mais cupons", timeout: "o tempo limite da coleta acabou", stopped: "a coleta foi interrompida", inconsistent: "as respostas são inconsistentes" }[ctx.outcome];
+      return `Captura incompleta${why ? ` (${why})` : ""}: ${s.issues[0] || "faltam dados"}`;
+    }
+    if (ctx.outcome === "no_response") return "A página não carregou cupons. Confira se é a lista de cupons e toque em coletar.";
+    return "Pronta para coleta. Abra a lista de cupons e toque em coletar.";
+  }
+
+  const api = { breakdown, infoText, captureState, STATE_LABEL: LABEL, resultTone, reportText };
   root.OfertixCollector = Object.assign(root.OfertixCollector || {}, api);
   if (typeof module !== "undefined" && module.exports) module.exports = root.OfertixCollector;
 })(typeof globalThis !== "undefined" ? globalThis : self);

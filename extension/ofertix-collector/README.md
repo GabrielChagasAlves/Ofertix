@@ -1,126 +1,107 @@
-# Ofertix Collector (extensão Chrome, Manifest V3)
+# Ofertix Collector — Cupons (extensão Chrome, Manifest V3)
 
-Captura os cupons do Mercado Livre que a **própria página** da Ofertas da China (`https://ofertachina.com.br/cupons`)
-já carrega e os envia ao backend do Ofertix, onde ficam em `pending_review` (revisão). Esta extensão é **independente**
-da extensão "Ofertix — Aprovações". Não precisa de build: é JavaScript puro, carregada "sem compactação".
+Captura os cupons que a **própria página** da Ofertas da China (`https://ofertachina.com.br/cupons`) já carrega e os
+envia ao Ofertix, onde ficam **em revisão** (`pending_review`) — nunca são publicados nem vão para o Telegram.
 
-> **Estado atual: MODO DE TESTE.** A fonte `ofertachina_mercado_livre` está **desabilitada** no Supabase, então o envio
-> real é recusado pelo servidor (`skipped: source_disabled`) e nada é gravado. O que funciona hoje é o **dry run**
-> (validação completa, sem gravar nada).
+> **Modo de teste.** A fonte `ofertachina_mercado_livre` está **desabilitada** no Ofertix: o envio real é recusado pelo
+> servidor e nada é gravado. Hoje use **“Validar sem gravar (dry run)”**, que confere tudo e mostra o relatório.
 
-## Como funciona
+## O que instalar
 
-1. `page-interceptor.js` (mundo da página, `document_start`) envolve `fetch`/`XMLHttpRequest` **só para ler**: clona as
-   respostas de `https://ofertachina.com.br/api/coupons` que o site já pediu. Não altera requisições nem respostas,
-   não faz requisições próprias, não usa polling.
-2. `content.js` + `lib/capture-store.js` acumulam as respostas por `skip`, sem duplicar, e decidem se a captura está
-   **completa** com as mesmas regras do servidor (offsets 0, per_page, 2·per_page…, itens esperados por página,
-   `total`/`per_page` iguais). Trocar de filtros reinicia a captura. HTTP 200 sozinho nunca significa "completa".
-3. O popup mostra o estado e chama o `background.js`, que usa o JWT do usuário e chama a Edge Function
-   `coupon-extension-import`. O servidor **reprocessa o JSON bruto** (não confia na extensão) e fixa `pending_review`.
-4. A extensão **nunca** chama `coupon-ingest`, publicador do Telegram, `publication-worker` nem escreve em
-   `coupon_publications` (há testes que garantem isso).
+**Só o Chrome.** Não precisa instalar Node, npm nem rodar build: a extensão é JavaScript puro, carregada “sem compactação”.
+Você precisa do **zip `ofertix-collector.zip`** (ou da pasta `extension/ofertix-collector/` do repositório) e de uma
+conta do Ofertix (com o app autenticador, se a conta usa MFA).
 
-Detecção automática: os scripts entram sozinhos nas páginas `https://ofertachina.com.br/*` (manifest `content_scripts`).
-Não existe botão para iniciar a captura.
+## Instalação passo a passo
 
-### Contrato com o backend (conferido no código publicado)
+1. **Extraia** o `ofertix-collector.zip` em uma pasta que você não vá apagar (ex.: `Documentos\ofertix-collector`).
+   Dentro deve haver o arquivo `manifest.json`. (A extensão para de funcionar se a pasta for apagada ou movida.)
+2. No Chrome, abra o endereço `chrome://extensions`.
+3. Ligue o **Modo do desenvolvedor** (canto superior direito).
+4. Clique em **Carregar sem compactação** e selecione a pasta que contém o `manifest.json`.
+5. “Ofertix Collector” aparece na lista. (Opcional) clique no ícone de peça de quebra-cabeça e **fixe** a extensão.
+6. **Para atualizar** depois (nova versão dos arquivos): substitua os arquivos na mesma pasta, volte a
+   `chrome://extensions`, clique em ⟳ no cartão da extensão e **recarregue a aba** da Ofertas da China.
 
-`POST https://pndbombvfrxpyqnraqsy.supabase.co/functions/v1/coupon-extension-import`
-com `apikey` e `Authorization: Bearer <JWT do usuário>`; corpo `{ "dry_run": boolean, "allow_partial": boolean, "captures": [{ "url", "body" }] }`
-(até 40 capturas, 3 MB). Resposta: `status`, `written`, contagens, `ignored`, `errors` e `capture`
-(`complete`, `state`, `items_captured`, `total_reported`, `pages_expected`, `pages_fetched`, `reasons`, `held_for_validation`).
-Captura **incompleta não é gravada** a menos que o usuário confirme (`allow_partial: true`).
+> Se você tiver outra versão antiga do “Ofertix Collector” (a de cupons com popup), **remova-a** antes, para não ficar duplicada.
 
-### Autenticação
+## Como usar
 
-- Login com e-mail/senha do Ofertix (Supabase Auth) no popup, mais o código **MFA (TOTP)** quando a conta tem MFA.
-  O administrador só passa na permissão `coupons.import` com sessão **MFA (aal2)**.
-- Tokens ficam em `chrome.storage.session` (memória do navegador; somem ao fechar o Chrome). Nada é gravado em arquivo,
-  nenhum token vai ao console. A chave em `config.js` é a **publishable** (pública), a mesma da extensão de aprovações.
-  Nunca coloque `service_role` ou segredos aqui.
-- Sem sessão válida, **nenhum envio é feito** (nem dry run).
+1. Abra `https://ofertachina.com.br/cupons`. O **painel escuro** aparece sozinho no canto inferior direito.
+2. Clique na **engrenagem** → **Entrar** com seu e-mail e senha do Ofertix (e o código MFA, se pedir). Volte com “Voltar”.
+   O topo do painel passa a mostrar “● Conectado · seu@email”.
+3. A **coleta é automática**: ao abrir a lista, o painel rola a página sozinho (como você faria com o mouse) para o
+   site carregar os outros lotes de cupons, e devolve a página ao ponto onde você estava. Acompanhe:
+   - **Capturados** — cupons recebidos; **Mercado Livre** — os que serão importados; **Páginas** — `lotes/total`.
+   - Mensagem no topo: “Coletando…” → **“Captura completa: N cupons em X páginas.”**
+   - Se parar antes: “Captura incompleta (…)”. Use **Continuar coleta**.
+4. **Validar sem gravar (dry run)**: confere a captura no servidor, sem gravar nada, e mostra o relatório (itens, Mercado
+   Livre, a importar, ignorados e o motivo).
+5. **Enviar cupons para o Ofertix**: só habilita depois de marcar a confirmação (e uma segunda se a captura estiver
+   incompleta). Com a fonte desabilitada o servidor responde que **nada foi gravado** e o painel nunca mostra sucesso nesse caso.
+6. Botões: **Coletar cupons / Parar** (liga e desliga a rolagem), **Limpar** (zera a captura), **—** (minimiza para um
+   ícone redondo; clique nele para abrir). O ícone da extensão na barra também mostra/oculta o painel.
+7. Engrenagem → **Coletar automaticamente…** (liga/desliga a rolagem automática) e **Baixar JSON da captura**
+   (arquivo com as respostas capturadas, sem senhas nem tokens).
 
-## Instalação no Chrome
+### Confirmar que nada foi publicado (SQL Editor do Supabase, somente leitura)
+```sql
+select count(*) from public.coupons;                                    -- deve continuar 0 enquanto a fonte estiver desabilitada
+select source_key, enabled from public.coupon_sources;                  -- ofertachina_mercado_livre = false
+select count(*) from public.coupon_publications;                        -- nenhuma fila de cupom criada pela extensão
+```
 
-1. Obtenha os arquivos: `git clone https://github.com/GabrielChagasAlves/Ofertix.git` e `git checkout feat/coupon-catalog-import`
-   (ou baixe o ZIP dessa branch). A pasta da extensão é `extension/ofertix-collector/`.
-2. Abra `chrome://extensions`.
-3. Ative **Modo do desenvolvedor** (canto superior direito).
-4. Clique em **Carregar sem compactação** e escolha a pasta `extension/ofertix-collector/` (a que contém `manifest.json`).
-5. Fixe o ícone "Ofertix Collector" na barra do Chrome.
-6. **Atualizar após alterações:** em `chrome://extensions`, clique em ⟳ (recarregar) no cartão da extensão e **recarregue a
-   aba da Ofertas da China** (os scripts só entram em páginas abertas depois da instalação/recarga).
+## O que cada arquivo faz
 
-## Preparação
+| Arquivo | Função |
+|---|---|
+| `manifest.json` | Declara a extensão (MV3): em quais páginas entra (só `ofertachina.com.br`), os scripts, as permissões mínimas (`storage`) e os endereços permitidos (Ofertas da China e o Supabase do Ofertix). |
+| `page-interceptor.js` | Roda **dentro da página** da Ofertas da China. Só **lê**: copia as respostas JSON de `/api/coupons` que o site já recebeu e as repassa à extensão. Não altera a página nem faz requisições. |
+| `content.js` | Recebe o que o interceptador copiou, guarda por página (`skip`) sem duplicar e avisa o painel. Clique no ícone da barra = mostrar/ocultar painel. |
+| `ui/panel.js` | O **painel flutuante** (interface igual à do Ofertix Collector): cartões, botões, lista de cupons, login, minimizar, e a coleta automática (rolagem da página). |
+| `ui/panel-style.js` | O visual do painel (tema escuro), isolado num Shadow DOM para não misturar com o CSS do site. |
+| `lib/auto-scroll.js` | A lógica da coleta automática: rola até o fim, “sacode” a página e usa o botão “ver mais” se existir; para quando completa, quando nada novo carrega (3 tentativas), após 2 min, ou se você clicar em Parar. |
+| `lib/capture-store.js` | Guarda as páginas capturadas e decide se a captura está **completa** (mesmas regras do servidor: lotes 0, 50, 100…, itens por lote, `total` e `per_page` iguais). Um HTTP 200 sozinho nunca vale como completa. |
+| `lib/view.js` | Textos e contagens do painel (estado, mensagem principal, relatório do servidor, quantos são Mercado Livre). |
+| `lib/guard.js` | Regras de envio: sem login nada é enviado; envio real exige confirmação; captura incompleta exige outra confirmação; mesmo conteúdo não é reenviado. |
+| `lib/digest.js` | Impressão digital do conteúdo capturado (muda se qualquer campo de qualquer cupom mudar), usada contra envio duplicado. |
+| `lib/auth.js` | Login Supabase (e-mail/senha + MFA). Tokens só em `chrome.storage.session` (memória do navegador); nunca em arquivo nem console. |
+| `lib/api.js` | Fala com a função `coupon-extension-import` e traduz a resposta: **só mostra sucesso se o servidor confirmar**. Nunca envia status de cupom (o servidor fixa `pending_review`). |
+| `background.js` | Service worker: faz login/logout, valida (dry run) e envia ao Ofertix com o token do usuário; mostra o selo com a contagem no ícone. |
+| `config.js` | Endereço do Supabase e a chave **publishable** (pública). Nunca coloque chaves secretas aqui. |
+| `tests/` | Testes automáticos (não são necessários para usar a extensão). |
 
-1. Clique no ícone → **Entrar** com o e-mail e a senha do Ofertix; se pedir, informe o código do app autenticador.
-   O popup deve mostrar `Conectado: seu@email (MFA ok)`.
-2. O usuário precisa da permissão `coupons.import`: o **admin com MFA** já tem; um operador só se o admin marcar
-   "Importar cupons pela extensão" em *Usuários* (isso exige o deploy do `admin-user-management` atualizado — pendente).
-3. Abra `https://ofertachina.com.br/cupons` (ou recarregue a aba). Aplique os filtros normais do site (Mercado Livre,
-   com código) e percorra a lista/paginação **como um usuário comum** até carregar todos os cupons. A extensão só
-   registra o que a página recebe; ela nunca pede páginas por conta própria.
-4. Abra o popup e confira: *Estado* = **Completa**, *Cupons capturados* = `N de N`, *Páginas* = `X de X`, sem avisos.
-   - **Capturando…**: ainda faltam páginas; continue percorrendo a lista.
-   - **PARCIAL**: há divergência (página curta, total diferente, filtros diferentes…); os motivos aparecem na lista de avisos.
-   - Se o popup disser "recarregue a página", use o botão **Recarregar página**.
-
-## Primeiro teste (dry run) — não grava nada
-
-1. Com *Estado = Completa*, clique em **1. Validar (dry run, não grava)**.
-2. Resultado esperado: `Validação concluída (nada foi gravado).` e o relatório com: captura (completa, itens, total
-   informado, páginas), itens, Mercado Livre, com código, a importar, **Ignorados** (e o motivo) e `gravou: não`.
-3. Confirme que nada foi gravado/publicado (SQL Editor do Supabase, somente leitura):
-   ```sql
-   select count(*) from public.coupons;                                  -- deve continuar 0
-   select count(*) from public.coupon_publications;                      -- sem novas linhas de cupom
-   select source_key, enabled from public.coupon_sources;                -- ofertachina_mercado_livre = false
-   select * from public.coupon_collection_runs order by started_at desc; -- dry run não cria execução
-   ```
-4. Para anexar a evidência, use **Baixar JSON** (guarda as respostas capturadas, sem tokens).
-
-O botão **2. Enviar lote de teste** só habilita após marcar a confirmação (e uma segunda, se a captura for incompleta).
-Com a fonte desabilitada o servidor responde `source_disabled` e a extensão mostra "Nada foi gravado" (nunca "sucesso").
-**Não use o envio real até a fonte ser habilitada com autorização expressa.** Depois disso, o lote entra como
-`pending_review`; consulte-o em `public.coupons` filtrando `status = 'pending_review'` e `source_name`.
+## Segurança, em resumo
+- A extensão **não faz nenhuma requisição à Ofertas da China**; só observa o que a página já pediu e rola a própria página.
+- O servidor **reprocessa o JSON bruto** e só aceita cupons do Mercado Livre com código válido; tudo entra como `pending_review`.
+- Nunca chama `coupon-ingest`, o publicador do Telegram, `publication-worker` nem mexe em `coupon_publications`.
+- Admin precisa de sessão **com MFA** para ter a permissão `coupons.import`; operador só se o admin liberar.
 
 ## Diagnóstico
 
-| Sintoma | Causa provável / o que fazer |
+| Sintoma | O que fazer |
 |---|---|
-| "Entre com sua conta Ofertix" | Sem sessão. Faça login no popup. |
-| "Sessão expirada. Entre novamente." | Refresh token inválido; faça login de novo. |
-| HTTP 401 / "Não autorizado" | JWT inválido. Saia e entre de novo. |
-| HTTP 403 / "Sem permissão (coupons.import)" | Admin sem MFA (aal2) ou operador sem a permissão. Entre com o código MFA ou peça a permissão. |
-| "Página não detectada" | A aba ativa não é `ofertachina.com.br`. Abra `https://ofertachina.com.br/cupons`. |
-| "Recarregue a página" | A aba foi aberta antes da extensão. Use *Recarregar página*. |
-| "Aguardando respostas da página" | O site ainda não pediu a lista, ou usa um endpoint diferente de `/api/coupons`. Baixe o JSON e avise: o formato precisa ser reconferido. |
-| Estado PARCIAL / "Faltam os offsets…" | Percorra toda a lista; mudar filtros no meio reinicia a captura. Parcial só segue com confirmação extra e fica retido no servidor sem `allow_partial`. |
-| "Repetidos" > 0 | O site devolveu o mesmo cupom em páginas diferentes (mesmo `id`). Cupons com códigos parecidos mas ids distintos NÃO são tratados como repetidos. |
-| "Não foi possível falar com o Supabase" | Rede/VPN/bloqueio. A extensão só fala com `pndbombvfrxpyqnraqsy.supabase.co`. |
-| "Nada foi gravado: fonte desabilitada" | Esperado em modo de teste. |
-| "Este mesmo conteúdo já foi enviado" | Envio duplicado bloqueado; capture de novo se a página mudou. |
+| O painel não aparece | Confirme que a URL é `https://ofertachina.com.br/cupons`. Recarregue a aba (F5) depois de instalar/atualizar. Clique no ícone da extensão (pode estar minimizado). |
+| “A página não carregou cupons” | Confira se está na lista de cupons; toque em **Coletar cupons**. Se persistir, **Baixar JSON** e envie para análise. |
+| Captura incompleta / “Faltam os offsets…” | Toque em **Continuar coleta**. Mudar filtros no meio da coleta reinicia a captura. |
+| “Entre com sua conta Ofertix” | Engrenagem → Entrar. |
+| 401 “Não autorizado” | Sessão inválida: Sair e entrar de novo. |
+| 403 “Sem permissão (coupons.import)” | Admin sem MFA (informe o código) ou operador sem a permissão. |
+| “Nada foi gravado: fonte desabilitada” | Esperado no modo de teste. Use o dry run. |
+| “Este mesmo conteúdo já foi enviado” | Envio duplicado bloqueado; capture de novo se a página mudou. |
+| “Não foi possível falar com o Supabase” | Rede/VPN/bloqueio de `pndbombvfrxpyqnraqsy.supabase.co`. |
 
-## Testes locais
-
+## Testes locais (só para desenvolvedores)
 ```bash
 cd extension/ofertix-collector
-node --test tests/*.test.mjs            # tudo (unidade + Chromium real)
-node --test tests/e2e-chromium.test.mjs # só o teste com a extensão carregada no Chromium (precisa de Playwright)
-
-# da raiz do repositório:
-npm run test:collector                  # extensão
-npm run test:coupons                    # parsing/normalização/validação do backend
-npm run test:extension-ofertachina      # código de referência antigo (docs/extension-ofertachina)
+node --test tests/*.test.mjs       # unidade + Chromium real com a extensão carregada
+# da raiz do repositório
+npm run test:collector
 ```
-
 Os testes do Chromium simulam a Ofertas da China e o Supabase por interceptação de rede (nenhuma requisição real).
-Sem Playwright instalado eles são ignorados (`skip`).
 
 ## Limitações conhecidas
-
-- Não foi possível validar contra o site real neste ambiente (bloqueio de rede); o formato `/api/coupons` vem da URL
-  observada no DevTools. O primeiro dry run real confirma o formato.
-- A captura vive na memória da aba: recarregar a página da Ofertas da China reinicia a contagem.
+- Validado com a resposta real que você exportou (292 cupons, 6 páginas, 230 do Mercado Livre) e com uma página simulada;
+  o botão “ver mais” e a rolagem em contêineres internos são tentativas genéricas, pois não vi o HTML real do site.
+- A captura vive na aba: recarregar a página reinicia a contagem (a coleta automática roda de novo).
 - Operadores só recebem `coupons.import` após o deploy do `admin-user-management` atualizado.

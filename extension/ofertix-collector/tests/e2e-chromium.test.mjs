@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { root, pageBody, api } from "./helpers.mjs";
+import { root, pageBody } from "./helpers.mjs";
 
 process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = "1"; // permite interceptar também a rede do service worker
 const require = createRequire(import.meta.url);
@@ -16,16 +16,18 @@ try { ({ chromium } = require("playwright")); } catch { /* sem Playwright: teste
 const SUPA = "https://pndbombvfrxpyqnraqsy.supabase.co";
 const jwt = (claims) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
 
-const PAGE_HTML = `<!doctype html><title>Cupons</title><div id="app">cupons</div><script>
-  window.__results = [];
-  (async () => {
-    for (const skip of [0, 50, 100, 150]) {
-      const r = await fetch("/api/coupons?status=active&skip=" + skip + "&limit=50&store_id=12&has_code=true&sort_by=created_at&sort_order=desc");
-      window.__results.push((await r.json()).items.length);
-    }
-    try { await fetch("/api/coupons?skip=999"); } catch { window.__rejected = true; }
-    window.__done = true;
-  })();
+// Página simulada: como o site real, só a 1ª página carrega sozinha; as demais vêm quando se rola até o fim.
+const PAGE_HTML = `<!doctype html><title>Cupons</title><style>body{margin:0}.tall{height:3000px;background:#eee}</style><div class="tall" id="t">cupons</div><script>
+  let loaded = 0, busy = false; const skips = [0, 50, 100, 150]; window.__results = [];
+  async function load() {
+    if (busy || loaded >= skips.length) return; busy = true;
+    const r = await fetch("/api/coupons?status=active&skip=" + skips[loaded] + "&limit=50&has_code=true&sort_by=created_at&sort_order=desc");
+    window.__results.push((await r.json()).items.length); loaded++; busy = false;
+    document.getElementById("t").style.height = (3000 + loaded * 1500) + "px";
+    if (loaded === skips.length) { try { await fetch("/api/coupons?skip=999"); } catch { window.__rejected = true; } window.__done = true; }
+  }
+  load();
+  addEventListener("scroll", () => { if (innerHeight + scrollY >= document.documentElement.scrollHeight - 200) load(); });
 </script>`;
 
 async function launch() {
@@ -38,7 +40,7 @@ async function launch() {
   return { context, cleanup: async () => { await context.close(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
-test("Chromium + extensão carregada: detecta a página sozinha, captura as 4 respostas e envia dry run com JWT", { skip: !chromium, timeout: 90_000 }, async () => {
+test("Chromium + extensão carregada: painel aparece, coleta sozinho rolando a página e valida (dry run) com JWT", { skip: !chromium, timeout: 120_000 }, async () => {
   const { context, cleanup } = await launch();
   const sent = [];
   try {
@@ -73,45 +75,36 @@ test("Chromium + extensão carregada: detecta a página sozinha, captura as 4 re
     const pageErrors = [];
     page.on("pageerror", (e) => pageErrors.push(String(e)));
     await page.goto("https://ofertachina.com.br/cupons");
-    await page.waitForFunction(() => window.__done === true);
-    // a página funciona normalmente com a extensão ativa
+
+    // 1) o painel aparece sozinho e a coleta automática rola a página até carregar tudo (o teste NÃO rola nada)
+    await page.locator("#panel").waitFor();
+    await page.waitForFunction(() => window.__done === true, null, { timeout: 60_000 });
+    await page.locator("#n-pages").filter({ hasText: "4/4" }).waitFor({ timeout: 20_000 });
+    assert.equal(await page.locator("#n-items").textContent(), "176");
+    assert.equal(await page.locator("#n-ml").textContent(), "176");
+    assert.match(await page.locator("#info").textContent(), /Captura completa: 176 cupons/);
     assert.deepEqual(await page.evaluate(() => window.__results), [50, 50, 50, 26]);
+    assert.equal(await page.evaluate(() => window.scrollY), 0); // a página volta para onde o usuário estava
     assert.equal(await page.evaluate(() => window.__rejected), true);
     assert.deepEqual(pageErrors, []);
+    assert.ok((await page.locator("#list .item").count()) > 0);
 
-    let [sw] = context.serviceWorkers();
-    if (!sw) sw = await context.waitForEvent("serviceworker");
-    // lê a captura como o popup faria (mensagem ao content script da aba), sem nenhum clique
-    const read = () => sw.evaluate(async () => {
-      const [tab] = await chrome.tabs.query({ url: "https://ofertachina.com.br/*" });
-      return chrome.tabs.sendMessage(tab.id, { type: "ofertachina:get-captures" });
-    });
-    let cap;
-    for (let i = 0; i < 20; i++) { cap = await read(); if (cap.summary.complete) break; await new Promise((r) => setTimeout(r, 250)); }
-    assert.equal(cap.summary.complete, true);
-    assert.equal(cap.summary.itemsCaptured, 176);
-    assert.equal(cap.summary.pagesCaptured, 4);
-    assert.equal(cap.captures.length, 4);
-
-    // O popup real fala com o background por mensagens; aqui a página do popup é aberta numa aba e a da Ofertas da China volta ao primeiro plano.
-    const extId = new URL(sw.url()).host;
-    const popup = await context.newPage();
-    await popup.goto(`chrome-extension://${extId}/popup/popup.html`);
-    await page.bringToFront();
-    const msg = (m) => popup.evaluate((m) => new Promise((res) => chrome.runtime.sendMessage(m, res)), m);
-
-    // sem login: o envio é bloqueado e nada sai
-    const blocked = await msg({ type: "collector:run", mode: "dry" });
-    assert.equal(blocked.ok, false);
-    assert.equal(blocked.kind, "not_signed_in");
+    // 2) sem login nada pode ser enviado
+    assert.equal(await page.locator("#dry").isDisabled(), true);
+    assert.equal(await page.locator("#send").isDisabled(), true);
     assert.equal(sent.length, 0);
 
-    // login e dry run: o JWT do usuário vai no cabeçalho e o corpo traz allow_partial=false
-    const login = await msg({ type: "collector:login", email: "a@b.c", password: "x" });
-    assert.equal(login.status, "signed_in");
-    const dry = await msg({ type: "collector:run", mode: "dry" });
-    assert.equal(dry.ok, true);
-    assert.equal(dry.kind, "dry_run_ok");
+    // 3) login pela engrenagem
+    await page.locator("#gear").click();
+    await page.locator("#email").fill("a@b.c");
+    await page.locator("#password").fill("senha-de-teste");
+    await page.locator("#login button[type=submit]").click();
+    await page.locator("#status").filter({ hasText: "Conectado" }).waitFor();
+    await page.locator("#back").click().catch(() => {});
+
+    // 4) dry run: JWT no cabeçalho, allow_partial=false e nenhum status de cupom no corpo
+    await page.locator("#dry").click();
+    await page.locator("#result").filter({ hasText: "Validação concluída" }).waitFor();
     assert.equal(sent.length, 1);
     assert.match(sent[0].auth, /^Bearer h\./);
     assert.equal(sent[0].apikey, true);
@@ -119,17 +112,19 @@ test("Chromium + extensão carregada: detecta a página sozinha, captura as 4 re
     assert.equal(sent[0].body.allow_partial, false);
     assert.equal(sent[0].body.captures.length, 4);
     assert.ok(!("status" in sent[0].body));
+    assert.match(await page.locator("#detail").textContent(), /a importar: 176/);
 
-    // envio real sem confirmação: bloqueado
-    const unconfirmed = await msg({ type: "collector:run", mode: "real", confirmed: false });
-    const status = await msg({ type: "collector:status" });
-    assert.equal(status.page.detected, true);
-    assert.equal(status.summary.complete, true);
-    assert.equal(status.auth.signedIn, true);
-    assert.equal(status.auth.aal, "aal2");
-    assert.ok(!JSON.stringify(status).includes("access_token"));
-    assert.equal(unconfirmed.kind, "not_confirmed");
-    assert.equal(sent.length, 1);
+    // 5) envio real só habilita após a confirmação explícita
+    assert.equal(await page.locator("#send").isDisabled(), true);
+    await page.locator("#confirm-real").check();
+    assert.equal(await page.locator("#send").isDisabled(), false);
+
+    // 6) minimizar mantém o ícone; limpar zera a captura
+    await page.locator("#min").click();
+    assert.equal(await page.locator("#fab").isVisible(), true);
+    await page.locator("#fab").click();
+    await page.locator("#clear").click();
+    assert.equal(await page.locator("#n-items").textContent(), "0");
   } finally {
     await cleanup();
   }
