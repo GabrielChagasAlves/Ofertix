@@ -254,3 +254,29 @@ test("Chromium + extensão: cupons capturados na Ofertas da China continuam no p
     await mlp.locator("#n-items").filter({ hasText: /^0$/ }).waitFor();
   } finally { await cleanup(); }
 });
+
+test("Chromium + extensão: consulta extra vazia do site não zera a captura e o painel volta se o site o remover", { skip: !chromium, timeout: 120_000 }, async () => {
+  const { context, cleanup } = await launch();
+  try {
+    await context.route("https://ofertachina.com.br/**", async (route) => {
+      const u = new URL(route.request().url());
+      if (u.pathname === "/cupons") return route.fulfill({ contentType: "text/html", body: PAGE_HTML.replace("skips = [0, 50, 100, 150]", "skips = [0, 50]") });
+      if (u.searchParams.get("skip") === "999") return route.abort("failed");
+      if (u.searchParams.get("limit") === "1") return route.fulfill({ contentType: "application/json", body: JSON.stringify({ total: 0, page: 1, per_page: 1, items: [] }) });
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify(pageBody(Number(u.searchParams.get("skip") ?? 0), 60, 50)) });
+    });
+    const page = await context.newPage();
+    await page.goto("https://ofertachina.com.br/cupons");
+    await page.locator("#n-pages").filter({ hasText: "2/2" }).waitFor({ timeout: 40_000 });
+    await page.waitForFunction(() => window.__done === true);
+    // depois de carregar, o site faz uma consulta diferente e vazia (contagem/filtro)
+    await page.evaluate(() => fetch("/api/coupons?status=active&skip=0&limit=1&has_code=false").then((r) => r.json()));
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator("#n-items").textContent(), "60");
+    assert.equal(await page.locator("#n-pages").textContent(), "2/2");
+    // o site apaga elementos estranhos da página: o painel se recoloca sozinho
+    await page.evaluate(() => document.getElementById("ofertix-collector-host").remove());
+    await page.locator("#panel").waitFor({ timeout: 5_000 });
+    assert.equal(await page.locator("#n-items").textContent(), "60");
+  } finally { await cleanup(); }
+});

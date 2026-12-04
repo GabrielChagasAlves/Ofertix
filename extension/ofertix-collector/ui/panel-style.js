@@ -8,7 +8,7 @@
 .panel { width: 372px; max-height: calc(100vh - 32px); overflow: auto; background: #14151b; border: 1px solid #2a2c37; border-radius: 18px; padding: 14px; box-shadow: 0 18px 50px rgba(0,0,0,.55); }
 .panel[hidden], .fab[hidden], [hidden] { display: none !important; }
 header { display: flex; align-items: center; gap: 10px; }
-.logo { width: 32px; height: 32px; border-radius: 9px; background: linear-gradient(135deg,#7c6cf3,#5b8def); display: grid; place-items: center; flex: none; }
+.logo { width: 32px; height: 32px; border-radius: 9px; background: linear-gradient(135deg,#56F5A9,#08A968); display: grid; place-items: center; flex: none; }
 .logo svg { width: 18px; height: 18px; }
 .title { flex: 1; min-width: 0; }
 .title b { display: block; font-size: 14px; }

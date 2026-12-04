@@ -82,11 +82,19 @@ test("deduplicação: id igual repetido conta como duplicado; códigos parecidos
   assert.equal(K.couponKey({}), null);
 });
 
-test("trocar de filtros reinicia a captura (nunca mistura consultas) e clear() zera", () => {
+test("consultas extras do site não apagam a lista principal (nunca se misturam) e clear() zera", () => {
   const s = new K.CaptureStore();
   s.add(cap(0)); s.add(cap(50));
-  s.add(cap(100, (b) => b, "&category=x"));
-  assert.equal(s.summary().pagesCaptured, 1);
+  // o site faz outra consulta (ex.: contagem ou filtro) depois: a lista principal continua, sem misturar
+  s.add({ url: api(0, "&category=x"), body: { total: 0, page: 1, per_page: 50, items: [] } });
+  s.add(cap(100, (b) => b, "&category=y"));
+  assert.equal(s.summary().pagesCaptured, 2);
+  assert.equal(s.summary().itemsCaptured, 100);
+  assert.equal(s.groups.size, 3);
+  assert.deepEqual(s.list().map((c) => c.url), [api(0), api(50)]);
+  // uma consulta maior passa a ser a principal (também sem misturar)
+  const big = new K.CaptureStore(); big.add(cap(0, (b) => ({ ...b, items: b.items.slice(0, 10) }), "&category=x")); big.add(cap(0)); 
+  assert.equal(big.summary().itemsCaptured, 50);
   s.clear();
   assert.equal(s.summary().itemsCaptured, 0);
   assert.equal(s.summary().responses, 0);

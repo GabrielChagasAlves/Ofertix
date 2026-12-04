@@ -18,10 +18,26 @@
 
   class CaptureStore {
     constructor() {
-      this.signature = null;
-      this.bySkip = new Map();
-      this.responses = 0; // respostas aceitas (inclui repetições da mesma página)
+      // Uma "consulta" = a mesma URL sem o `skip`. O site pode fazer consultas extras (contagens, filtros) depois da lista
+      // principal: cada consulta fica separada (nunca se mistura) e o que aparece/é enviado é a consulta com MAIS cupons.
+      this.groups = new Map(); // assinatura -> { bySkip: Map, responses, seq }
+      this.seq = 0;
+      this.extraQueries = 0; // consultas diferentes da principal vistas nesta página (diagnóstico)
     }
+
+    /** Consulta principal: a que tem mais cupons (empate: a mais recente). */
+    primary() {
+      let best = null, bestN = -1;
+      for (const [sig, g] of this.groups) {
+        let n = 0;
+        for (const c of g.bySkip.values()) n += Array.isArray(asRec(c.body).items) ? c.body.items.length : 0;
+        if (n > bestN || (n === bestN && best && g.seq > best.g.seq)) { best = { sig, g }; bestN = n; }
+      }
+      return best ? best.g : { bySkip: new Map(), responses: 0, seq: 0 };
+    }
+    get signature() { let r = null; const p = this.primary(); for (const [sig, g] of this.groups) if (g === p) r = sig; return r; }
+    get bySkip() { return this.primary().bySkip; }
+    get responses() { return this.primary().responses; }
 
     /** Aceita só respostas com `items` (array). Devolve true se guardou. */
     add(capture) {
@@ -37,13 +53,11 @@
       const skip = rawSkip === null ? 0 : /^\d+$/.test(rawSkip) ? Number(rawSkip) : NaN;
       if (!Number.isInteger(skip)) return false;
       const sig = signatureOf(u);
-      if (this.signature !== null && this.signature !== sig) {
-        this.bySkip.clear(); // nova consulta: recomeça
-        this.responses = 0;
-      }
-      this.signature = sig;
-      this.responses++;
-      this.bySkip.set(skip, { url: capture.url, body: capture.body });
+      let g = this.groups.get(sig);
+      if (!g) { g = { bySkip: new Map(), responses: 0, seq: 0 }; this.groups.set(sig, g); if (this.groups.size > 1) this.extraQueries++; }
+      g.responses++;
+      g.seq = ++this.seq;
+      g.bySkip.set(skip, { url: capture.url, body: capture.body });
       return true;
     }
 
@@ -52,9 +66,8 @@
     }
 
     clear() {
-      this.signature = null;
-      this.bySkip.clear();
-      this.responses = 0;
+      this.groups.clear();
+      this.extraQueries = 0;
     }
 
     /**

@@ -1,4 +1,4 @@
-# Ofertix Collector — Cupons e Produtos (extensão Chrome, Manifest V3) — v0.3.0
+# Ofertix Collector — Cupons e Produtos (extensão Chrome, Manifest V3) — v0.3.2
 
 Captura os cupons que a **própria página** da Ofertas da China (`https://ofertachina.com.br/cupons`) já carrega e os
 envia ao Ofertix, onde ficam **em revisão** (`pending_review`) — nunca são publicados nem vão para o Telegram.
@@ -98,6 +98,7 @@ Os produtos **não são enviados ao Ofertix** por esta extensão (o contrato des
 | `lib/auth.js` | Login Supabase (e-mail/senha + MFA). Tokens só em `chrome.storage.session` (memória do navegador); nunca em arquivo nem console. |
 | `lib/api.js` | Fala com a função `coupon-extension-import` e traduz a resposta: **só mostra sucesso se o servidor confirmar**. Nunca envia status de cupom (o servidor fixa `pending_review`). |
 | `background.js` | Service worker: faz login/logout, valida (dry run) e envia ao Ofertix com o token do usuário; mostra o selo com a contagem no ícone. |
+| `icons/` | Ícone do Ofertix (raio verde) em 16/32/48/128 px, usado na barra do Chrome e em `chrome://extensions`; `icon.svg` é o desenho original. |
 | `config.js` | Endereço do Supabase e a chave **publishable** (pública). Nunca coloque chaves secretas aqui. |
 | `tests/` | Testes automáticos (não são necessários para usar a extensão). |
 
@@ -130,7 +131,11 @@ npm run test:collector
 ```
 Os testes do Chromium simulam a Ofertas da China e o Supabase por interceptação de rede (nenhuma requisição real).
 
+## Sobre o zip "com testes"
+`ofertix-collector-com-testes.zip` é o mesmo código **mais a pasta `tests/`** (testes automáticos para desenvolvedores). **Não precisa dele para usar**: instale sempre o `ofertix-collector.zip`.
+
 ## Limitações conhecidas
+- Se o site da Ofertas da China fizer consultas extras depois da lista (contagens, filtros), a extensão guarda cada consulta separada e mostra a que tem mais cupons; nunca mistura.
 - **Produtos: não testei no site real do Mercado Livre** (sem acesso daqui). A leitura foi validada em páginas de exemplo que
   imitam os layouts da busca (cartão novo e antigo, anúncio patrocinado, página de produto). Se o Mercado Livre mudar o HTML ou
   algum campo vier vazio, me envie a página (Salvar como…) e eu ajusto. Campos que não forem achados ficam vazios, nunca inventados.

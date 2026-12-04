@@ -13,7 +13,7 @@
   const CAPTURES_KEY = "ofertix_collector_captures_v1"; // cupons capturados: seguem você da Ofertas da China para o Mercado Livre
 
   const ICON = {
-    logo: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M16.5 7.5l2-2"/></svg>',
+    logo: '<svg viewBox="0 0 24 24" fill="#073B2B"><path d="M13.5 2 5 13.5h5.6L9.4 22 19 10h-5.8L13.5 2Z"/></svg>',
     gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
     min: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14"/></svg>',
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
@@ -520,6 +520,7 @@
     });
   } catch (_) { /* ignora */ }
   let lastPath = location.pathname;
+  setInterval(() => { if (!host.isConnected) document.documentElement.appendChild(host); }, 1000); // o site removeu o painel? recoloca
   setInterval(() => { // só compara o endereço local (a lista é uma SPA); sem nenhuma rede
     if (location.pathname !== lastPath) { lastPath = location.pathname; if (!onCouponsRoute()) state.autoRoute = null; render(); maybeAutoStart(); }
   }, 1000);
@@ -527,7 +528,7 @@
   K.panel = { toggle() { state.settings.minimized = !state.settings.minimized; saveSettings(); render(); } };
 
   const mount = async () => {
-    (document.body || document.documentElement).appendChild(host);
+    document.documentElement.appendChild(host); // fora do <body>: o site (React) não apaga o painel ao redesenhar a página
     await loadSettings();
     await loadProducts();
     await loadCaptures();
