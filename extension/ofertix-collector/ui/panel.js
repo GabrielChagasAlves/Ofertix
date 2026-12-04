@@ -321,23 +321,27 @@
     const m = state.pMsg;
     $("p-result").textContent = m ? m.text : "";
     $("p-result").className = "result" + (m && m.tone ? " " + m.tone : "");
-    const key = state.products.map((p) => p.id + (p.affiliate_url ? "+" : "")).join(",");
+    const key = state.products.map((p) => p.id + (p.affiliate_url || "")).join(",") + "|" + state.batch.join(",");
     if (key === state.pListKey) return;
     state.pListKey = key;
     const list = $("p-list");
     list.textContent = "";
     if (!state.products.length) { const d = document.createElement("div"); d.className = "empty"; d.textContent = "Nada na lista ainda."; list.appendChild(d); return; }
-    for (const p of state.products.slice(-150).reverse()) {
+    // mesma ordem da cópia dos links (lista de cima para baixo = linhas coladas no gerador)
+    const lineOf = new Map(state.batch.map((id, i) => [id, i + 1]));
+    for (const p of state.products.slice(0, 150)) {
       const row = document.createElement("div"); row.className = "prod";
       const img = document.createElement("img"); img.referrerPolicy = "no-referrer"; if (p.image) img.src = p.image; img.alt = "";
       const t = document.createElement("div"); t.className = "t";
       const b = document.createElement("b"); b.textContent = p.title || p.id; b.title = p.title || "";
       const sm2 = document.createElement("small"); sm2.textContent = [brl(p.price), p.discount, p.free_shipping ? "frete grátis" : ""].filter(Boolean).join(" · ") || "sem preço";
+      const ln = lineOf.get(p.id);
+      if (ln) { const tag = document.createElement("em"); tag.className = "tag ml"; tag.textContent = `linha ${ln}`; sm2.append(" ", tag); }
       t.append(b, sm2); row.append(img, t);
-      if (p.affiliate_url) { const ok = document.createElement("span"); ok.className = "ok"; ok.textContent = "AFILIADO ✓"; row.appendChild(ok); }
+      if (p.affiliate_url) { const ok = document.createElement("span"); ok.className = "ok"; ok.textContent = "✓ " + p.affiliate_url.replace(/^https:\/\//, ""); row.appendChild(ok); }
       list.appendChild(row);
     }
-    if (state.products.length > 150) { const m2 = document.createElement("div"); m2.className = "more"; m2.textContent = `Mostrando os 150 mais recentes de ${state.products.length}. O CSV traz todos.`; list.appendChild(m2); }
+    if (state.products.length > 150) { const m2 = document.createElement("div"); m2.className = "more"; m2.textContent = `Mostrando os 150 primeiros de ${state.products.length}. O CSV traz todos.`; list.appendChild(m2); }
   }
 
   // ---------- envio ----------

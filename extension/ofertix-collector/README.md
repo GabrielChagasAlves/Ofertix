@@ -1,4 +1,4 @@
-# Ofertix Collector — Cupons e Produtos (extensão Chrome, Manifest V3) — v0.3.2
+# Ofertix Collector — Cupons e Produtos (extensão Chrome, Manifest V3) — v0.3.3
 
 Captura os cupons que a **própria página** da Ofertas da China (`https://ofertachina.com.br/cupons`) já carrega e os
 envia ao Ofertix, onde ficam **em revisão** (`pending_review`) — nunca são publicados nem vão para o Telegram.
@@ -74,6 +74,9 @@ aba Cupons só mostra um aviso; na Ofertas da China a aba Produtos só mostra um
    - Se você colar **a mesma quantidade** de links que copiou, eles são aplicados **na mesma ordem**.
    - Se os links trouxerem o código do produto (MLB…), o casamento é pelo código.
    - Qualquer dúvida (quantidade diferente, link repetido, endereço que não seja do Mercado Livre) → **nada é aplicado** e o painel explica.
+   A lista do painel segue **a mesma ordem** dos links copiados (de cima para baixo = linhas coladas no gerador); o lote copiado mostra
+   “linha 1, 2, 3…” e, depois de aplicar, cada produto mostra o seu `meli.la/...`, para você conferir.
+   Só entram **produtos** (`/p/MLB…`, `MLB-…`); cartões de ranking/categoria (`/mais-vendidos/…`) são ignorados.
 6. **Baixar CSV** (separador `;`, abre no Excel, com coluna `link_afiliado`) ou **Baixar JSON**. **Limpar** apaga a lista (pede confirmação se há links de afiliado).
 
 A coleta **só lê a página aberta**: não clica em anúncios, não abre outras páginas e não envia nada para lugar nenhum.

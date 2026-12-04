@@ -11,8 +11,13 @@ const NOW = "2026-12-03T12:00:00.000Z";
 test("links: id MLB, link limpo sem rastreio, clique desembrulhado, só Mercado Livre", () => {
   assert.equal(K.mlId("/MLB-3456789012-nome-_JM"), "MLB3456789012");
   assert.equal(K.mlId("/x/p/MLB19876543"), "MLB19876543");
-  assert.equal(K.mlId("/up/MLBU123456"), "MLBU123456");
+  assert.equal(K.mlId("/up/MLBU1234567"), "MLBU1234567");
   assert.equal(K.mlId("/ofertas"), null);
+  // páginas que levam a outros produtos (ranking, categoria, lista) não são produtos
+  for (const bad of ["https://www.mercadolivre.com.br/mais-vendidos/MLB456111", "/mais-vendidos/MLB438364", "/c/MLB1648", "/loja/MLB1234567", "/categoria/MLB1234567"]) assert.equal(K.mlId(bad), null, bad);
+  assert.equal(K.canonicalUrl("https://www.mercadolivre.com.br/mais-vendidos/MLB456111"), null);
+  assert.equal(K.canonicalUrl("https://lista.mercadolivre.com.br/MLB-3456789012-x"), null);
+  assert.equal(K.mlId("https://produto.mercadolivre.com.br/MLB-4136485883-frente-titan-2025-_JM"), "MLB4136485883");
   assert.equal(K.canonicalUrl("https://www.mercadolivre.com.br/t/p/MLB19876543?a=1#polycard_client=x"), "https://www.mercadolivre.com.br/t/p/MLB19876543");
   assert.equal(K.canonicalUrl("https://click1.mercadolivre.com.br/mclics/count?go=" + encodeURIComponent("https://www.mercadolivre.com.br/m/p/MLB777777777?z=1")), "https://www.mercadolivre.com.br/m/p/MLB777777777");
   assert.equal(K.canonicalUrl("https://evil.com/MLB-3456789012-x"), null);

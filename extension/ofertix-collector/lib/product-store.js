@@ -6,10 +6,21 @@
   const ML_HOST = /(^|\.)mercadolivre\.com\.br$/i;
   const AFFILIATE_HOST = /(^|\.)(meli\.la|mercadolivre\.com\.br|mercadolibre\.com)$/i;
 
-  /** MLB123456789 (anúncio), MLB19876543 (catálogo) ou MLBU123456 (produto de usuário). */
+  /**
+   * Código do PRODUTO (MLB123456789 anúncio, MLB19876543 catálogo, MLBU… produto de usuário) só quando o endereço é mesmo
+   * de um produto: `/p/MLB…`, `/up/MLBU…` ou `MLB-123…` como 1º trecho do caminho. Páginas de categoria, ranking e listas
+   * (ex.: `/mais-vendidos/MLB456111`, `/c/MLB1648`) NÃO são produtos e devolvem null.
+   */
   function mlId(text) {
-    const m = /(MLBU?)-?(\d{6,})/i.exec(String(text || ""));
-    return m ? (m[1] + m[2]).toUpperCase() : null;
+    let path = String(text || "");
+    try { path = new URL(path).pathname; } catch (_) { /* já é só o caminho */ }
+    path = path.split(/[?#]/)[0];
+    const catalog = /\/p\/(MLB\d{7,})(?=[\/?#]|$)/i.exec(path);
+    if (catalog) return catalog[1].toUpperCase();
+    const user = /\/up\/(MLBU\d{7,})(?=[\/?#]|$)/i.exec(path);
+    if (user) return user[1].toUpperCase();
+    const item = /^\/(MLB)-?(\d{7,})(?=[-\/?#_]|$)/i.exec(path);
+    return item ? (item[1] + item[2]).toUpperCase() : null;
   }
 
   /** Link limpo do produto (https, sem parâmetros de rastreio nem #). Links de clique (click1…?go=) são desembrulhados. */
@@ -20,7 +31,7 @@
       try { u = new URL(u.searchParams.get("go")); } catch (_) { return null; }
     }
     if (u.protocol !== "https:" && u.protocol !== "http:") return null;
-    if (!ML_HOST.test(u.hostname) || !mlId(u.pathname)) return null;
+    if (!ML_HOST.test(u.hostname) || /^lista\./i.test(u.hostname) || !mlId(u.pathname)) return null; // lista.* é página de busca
     return `https://${u.hostname}${u.pathname}`;
   }
 

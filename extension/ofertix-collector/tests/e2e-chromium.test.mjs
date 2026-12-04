@@ -194,7 +194,11 @@ test("Chromium + extensão no Mercado Livre: coleta produtos, copia os links e a
     await page.locator("#p-apply").click();
     await page.locator("#p-aff").filter({ hasText: "4" }).waitFor();
     assert.equal(await page.locator("#p-pend").textContent(), "0");
-    assert.equal(await page.locator("#p-list .prod").first().locator("text=AFILIADO").count() > 0 || (await page.locator("#p-list").textContent()).includes("AFILIADO"), true);
+    assert.match(await page.locator("#p-list").textContent(), /meli\.la\/AAA/);
+    // a lista do painel segue a mesma ordem dos links copiados (linha 1 no topo)
+    const rows = await page.locator("#p-list .prod").allTextContents();
+    assert.match(rows[0], /linha 1/); assert.match(rows[3], /linha 4/);
+    assert.ok(!rows.some((r) => /MLB456111|MLB438364|Mais vendidos/.test(r))); // cartões de ranking/categoria não são produtos
 
     // 5) exportar CSV com os links de afiliado
     const [dl] = await Promise.all([page.waitForEvent("download"), page.locator("#p-csv").click()]);
