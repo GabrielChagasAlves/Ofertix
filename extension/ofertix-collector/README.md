@@ -51,6 +51,13 @@ select source_key, enabled from public.coupon_sources;                  -- ofert
 select count(*) from public.coupon_publications;                        -- nenhuma fila de cupom criada pela extensão
 ```
 
+## Cupons: Mercado Livre x outras lojas, e captura que acompanha você
+
+- Cada cupom vem com a loja. Só os de **Mercado Livre** (`store.slug = mercadolivre`) são importados. Na aba Cupons, os botões
+  **Mercado Livre (N)** e **Outras lojas (N)** mostram cada grupo, com etiqueta da loja em cada linha.
+- A captura fica **salva no navegador**: ao sair da Ofertas da China e abrir o Mercado Livre, a aba Cupons continua mostrando os cupons
+  coletados (com data/hora) e você pode validar/enviar de lá. **Limpar** apaga também a cópia salva. Ao abrir a lista de cupons de novo, uma captura nova substitui a salva.
+
 ## Aba Produtos (Mercado Livre)
 
 O painel tem duas abas: **Produtos** (aparece nas páginas do Mercado Livre) e **Cupons** (Ofertas da China). No Mercado Livre a
@@ -60,7 +67,8 @@ aba Cupons só mostra um aviso; na Ofertas da China a aba Produtos só mostra um
 2. **Coletar produtos**: o painel rola a página (para carregar as fotos) e lê o que já está na tela: foto, nome, preço,
    preço anterior, desconto, frete grátis e **link limpo** (sem rastreio). Produtos repetidos contam uma vez.
    Para mais produtos, vá à próxima página do Mercado Livre e colete de novo: a lista **acumula** (fica guardada no navegador).
-3. **Copiar pendentes (N)** ou **Copiar todos (N)**: copia os links, um por linha. A ordem fica guardada.
+3. **Copiar próximos 30**: o gerador do Mercado Livre aceita **no máximo 30 links por vez**, então a extensão copia sempre
+   um lote de até 30 pendentes (mostra quantos restam), um link por linha, e guarda a ordem. **Recopiar último lote** repete o lote anterior.
 4. Cole os links no **Gerador de produtos recomendados** do Mercado Livre (central de afiliados), com sua etiqueta, e clique em *Gerar*.
 5. Copie os links gerados (`meli.la/...`), volte ao painel, cole na caixa e clique em **Aplicar links de afiliado**.
    - Se você colar **a mesma quantidade** de links que copiou, eles são aplicados **na mesma ordem**.

@@ -41,17 +41,17 @@
   /** Contagem por loja (store.slug) do que foi capturado; o servidor só importa Mercado Livre. */
   function breakdown(captures) {
     let total = 0, ml = 0;
-    const ml_items = [];
+    const ml_items = [], other_items = [];
     const others = new Map();
     for (const c of captures || []) {
       for (const it of (c && c.body && Array.isArray(c.body.items) ? c.body.items : [])) {
         if (!it || typeof it !== "object") continue;
         total++;
         if (it.store && it.store.slug === "mercadolivre") { ml++; ml_items.push(it); }
-        else { const n = (it.store && (it.store.name || it.store.slug)) || "sem loja"; others.set(n, (others.get(n) || 0) + 1); }
+        else { other_items.push(it); const n = (it.store && (it.store.name || it.store.slug)) || "sem loja"; others.set(n, (others.get(n) || 0) + 1); }
       }
     }
-    return { total, ml, other: total - ml, mlItems: ml_items, others: [...others.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count })) };
+    return { total, ml, other: total - ml, mlItems: ml_items, otherItems: other_items, others: [...others.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count })) };
   }
 
   /** Mensagem principal do painel. `outcome` é o resultado da última coleta automática. */

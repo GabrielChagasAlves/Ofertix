@@ -20,6 +20,10 @@ header { display: flex; align-items: center; gap: 10px; }
 .icon-btn svg { width: 16px; height: 16px; }
 .tabs { margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: #1b1d26; border: 1px solid #2a2c37; border-radius: 12px; padding: 4px; }
 .tab { display: flex; justify-content: center; align-items: center; gap: 7px; padding: 8px; border-radius: 9px; border: 0; background: transparent; font: inherit; font-weight: 600; color: #8d90a0; cursor: pointer; }
+.chip { flex: 1; padding: 6px 8px; border-radius: 8px; border: 1px solid #2c3040; background: transparent; color: #8d90a0; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.chip.on { background: #262935; color: #fff; border-color: #6e6bf2; }
+.tag { font-style: normal; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: #3a2e1f; color: #f0b866; margin-left: 6px; }
+.tag.ml { background: #1f3a2c; color: #6fdc9c; }
 .tab.on { background: #262935; color: #fff; }
 .tab svg { width: 15px; height: 15px; }
 .info { display: flex; gap: 8px; margin: 12px 2px 10px; color: #aeb1c0; }

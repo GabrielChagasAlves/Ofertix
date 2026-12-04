@@ -162,7 +162,7 @@ test("Chromium + extensão no Mercado Livre: coleta produtos, copia os links e a
     await page.locator("#panel").waitFor();
     assert.equal(await page.locator("#tab-products").isVisible(), true);
     assert.equal(await page.locator("#p-total").textContent(), "0");
-    assert.equal(await page.locator("#p-copy-all").isDisabled(), true);
+    assert.equal(await page.locator("#p-copy-pending").isDisabled(), true);
     const before = requests.length;
 
     // 1) coletar
@@ -174,7 +174,7 @@ test("Chromium + extensão no Mercado Livre: coleta produtos, copia os links e a
     assert.match(await page.locator("#p-list").textContent(), /R\$\s?999,90/);
 
     // 2) copiar todos os links (limpos) — o painel guarda a ordem do lote
-    await page.locator("#p-copy-all").click();
+    await page.locator("#p-copy-pending").click();
     await page.locator("#p-result").filter({ hasText: "4 links copiados" }).waitFor();
     const clip = await page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
     if (clip !== null) {
@@ -206,8 +206,51 @@ test("Chromium + extensão no Mercado Livre: coleta produtos, copia os links e a
     assert.ok(!requests.some((h) => /supabase|ofertachina/.test(h)), requests.join(","));
     assert.ok(requests.length - before <= 12);
 
-    // a aba Cupons no Mercado Livre só mostra o aviso
+    // a aba Cupons no Mercado Livre, sem captura salva, só mostra o aviso
     await page.locator("#tab-c").click();
     assert.match(await page.locator("#info").textContent(), /ofertachina\.com\.br\/cupons/);
+  } finally { await cleanup(); }
+});
+
+test("Chromium + extensão: cupons capturados na Ofertas da China continuam no painel do Mercado Livre, separados por loja", { skip: !chromium, timeout: 120_000 }, async () => {
+  const { context, cleanup } = await launch();
+  try {
+    const mixed = (skip) => { const b = pageBody(skip, 60, 50); b.items = b.items.map((it, i) => (i % 3 === 0 ? { ...it, store: { id: 3, name: "AliExpress", slug: "aliexpress" } } : it)); return b; };
+    await context.route("https://ofertachina.com.br/**", async (route) => {
+      const u = new URL(route.request().url());
+      if (u.pathname === "/cupons") return route.fulfill({ contentType: "text/html", body: PAGE_HTML.replace("skips = [0, 50, 100, 150]", "skips = [0, 50]") });
+      if (u.searchParams.get("skip") === "999") return route.abort("failed");
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify(mixed(Number(u.searchParams.get("skip") ?? 0))) });
+    });
+    await context.route("https://lista.mercadolivre.com.br/**", (r) => r.fulfill({ contentType: "text/html", body: readFileSync(join(root, "tests/fixtures/ml-listing.html"), "utf8") }));
+    await context.route("https://pndbombvfrxpyqnraqsy.supabase.co/**", (r) => r.fulfill({ status: 404, body: "{}" }));
+
+    const oc = await context.newPage();
+    await oc.goto("https://ofertachina.com.br/cupons");
+    await oc.locator("#n-pages").filter({ hasText: "2/2" }).waitFor({ timeout: 40_000 });
+    const total = await oc.locator("#n-items").textContent();
+    const ml = await oc.locator("#n-ml").textContent();
+    assert.equal(total, "60"); assert.ok(Number(ml) < 60 && Number(ml) > 0);
+    // etiqueta por loja: filtro "Outras lojas" mostra só AliExpress, com aviso de que não será importado
+    await oc.locator("#f-ot").click();
+    assert.match(await oc.locator("#list").textContent(), /NÃO são do Mercado Livre/);
+    assert.match(await oc.locator("#list .tag").first().textContent(), /AliExpress/);
+    assert.equal(await oc.locator("#f-ml").textContent(), `Mercado Livre (${ml})`);
+    await oc.waitForTimeout(800); // a captura é salva no navegador
+
+    // vai para o Mercado Livre: a captura continua lá
+    const mlp = await context.newPage();
+    await mlp.goto("https://lista.mercadolivre.com.br/tenis");
+    await mlp.locator("#panel").waitFor();
+    await mlp.locator("#tab-c").click();
+    await mlp.locator("#n-items").filter({ hasText: "60" }).waitFor({ timeout: 10_000 });
+    assert.equal(await mlp.locator("#n-ml").textContent(), ml);
+    assert.match(await mlp.locator("#info").textContent(), /Captura salva da Ofertas da China/);
+    assert.equal(await mlp.locator("#collect").isDisabled(), true);
+    await mlp.locator("#f-ot").click();
+    assert.match(await mlp.locator("#list .tag").first().textContent(), /AliExpress/);
+    // Limpar no Mercado Livre apaga também a captura salva
+    await mlp.locator("#clear").click();
+    await mlp.locator("#n-items").filter({ hasText: /^0$/ }).waitFor();
   } finally { await cleanup(); }
 });

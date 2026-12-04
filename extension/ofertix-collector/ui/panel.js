@@ -5,11 +5,12 @@
   "use strict";
   const K = globalThis.OfertixCollector;
   const bus = K.bus || null; // só existe na Ofertas da China (captura de cupons)
-  const store = bus ? bus.store : new K.CaptureStore();
+  let store = bus ? bus.store : new K.CaptureStore(); // no Mercado Livre vem da captura salva na Ofertas da China
   const site = /(^|\.)ofertachina\.com\.br$/.test(location.hostname) ? "oc" : "ml";
   const PRODUCTS_KEY = "ofertix_collector_products_v1";
   const BATCH_KEY = "ofertix_collector_batch_v1";
   const SETTINGS_KEY = "ofertix_collector_settings_v1";
+  const CAPTURES_KEY = "ofertix_collector_captures_v1"; // cupons capturados: seguem você da Ofertas da China para o Mercado Livre
 
   const ICON = {
     logo: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M16.5 7.5l2-2"/></svg>',
@@ -30,7 +31,7 @@
     loaded: false, auth: { signedIn: false, mfaPending: false }, testMode: true,
     view: "main", tab: site === "oc" ? "coupons" : "products", products: [], batch: [], pCollecting: false, pMsg: null, pListKey: "",
     collecting: false, stop: false, outcome: null, busy: false,
-    result: null, listKey: "", autoRoute: null,
+    result: null, listKey: "", autoRoute: null, filter: "ml", savedAt: null,
   };
 
   // ---------- estrutura ----------
@@ -64,6 +65,7 @@
         <button class="btn" id="collect"></button>
         <button class="btn small" id="clear">${ICON.trash}<span>Limpar</span></button>
       </div>
+      <div class="row"><button class="chip on" id="f-ml">Mercado Livre</button><button class="chip" id="f-ot">Outras lojas</button></div>
       <div class="list" id="list"></div>
       <button class="btn" id="dry" style="width:100%;margin-top:10px">Validar sem gravar (dry run)</button>
       <label class="check"><input type="checkbox" id="confirm-real"><span>Confirmo o envio ao Ofertix. Os cupons ficam em revisão e nunca são publicados.</span></label>
@@ -88,8 +90,8 @@
         </div>
         <div class="list" id="p-list"></div>
         <div class="row">
-          <button class="btn" id="p-copy-pending">Copiar links pendentes</button>
-          <button class="btn" id="p-copy-all">Copiar todos</button>
+          <button class="btn" id="p-copy-pending">Copiar próximos 30</button>
+          <button class="btn" id="p-copy-all">Recopiar último lote</button>
         </div>
         <label class="f" style="display:block;margin-top:10px;color:#aeb1c0">Cole aqui os links de afiliado gerados no Mercado Livre (um por linha):
           <textarea class="paste" id="p-paste" placeholder="https://meli.la/..."></textarea>
@@ -136,6 +138,28 @@
       if (r[SETTINGS_KEY]) state.settings = { ...state.settings, ...r[SETTINGS_KEY] };
     } catch (_) { /* usa o padrão */ }
     state.loaded = true;
+  }
+
+  // ---------- cupons salvos (para continuar no Mercado Livre) ----------
+  let saveTimer = null;
+  function persistCaptures() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try {
+        const list = store.list();
+        if (list.length === 0) chrome.storage.local.remove(CAPTURES_KEY);
+        else { state.savedAt = new Date().toISOString(); chrome.storage.local.set({ [CAPTURES_KEY]: { saved_at: state.savedAt, captures: list.map((c) => ({ url: c.url, body: c.body })) } }); }
+      } catch (_) { /* sem armazenamento: segue só na aba */ }
+    }, 400);
+  }
+  function restoreCaptures(saved) {
+    const fresh = new K.CaptureStore();
+    if (saved && Array.isArray(saved.captures)) for (const c of saved.captures) fresh.add(c);
+    store = fresh; state.savedAt = (saved && saved.saved_at) || null; state.listKey = "";
+  }
+  async function loadCaptures() {
+    if (bus) return; // na Ofertas da China a captura é sempre nova
+    try { restoreCaptures((await chrome.storage.local.get(CAPTURES_KEY))[CAPTURES_KEY]); } catch (_) { /* vazio */ }
   }
 
   const send = (m) => chrome.runtime.sendMessage(m);
@@ -255,11 +279,11 @@
     return ok;
   }
   async function copyLinks(mode) {
-    const sel = K.linksFor(state.products, mode);
-    if (sel.urls.length === 0) { setP(mode === "all" ? "Não há produtos coletados." : "Não há produtos pendentes: todos já têm link de afiliado. Use “Copiar todos”.", "warn"); return; }
+    const sel = K.linksFor(state.products, mode, state.batch);
+    if (sel.urls.length === 0) { setP(mode === "batch" ? "Ainda não há lote copiado." : "Não há produtos pendentes: todos já têm link de afiliado.", "warn"); return; }
     if (await copyText(sel.text)) {
       await saveProducts(state.products, sel.ids); // guarda a ordem do lote para casar com os links de afiliado depois
-      setP(`${sel.urls.length} links copiados. Cole-os no gerador do Mercado Livre, gere os links de afiliado e cole o resultado aqui embaixo.`, "ok");
+      setP(`${sel.urls.length} links copiados (o gerador aceita até ${K.MAX_BATCH} por vez). Cole-os no gerador, clique em Gerar, copie os links curtos e cole o resultado aqui embaixo.${sel.left ? ` Ainda restam ${sel.left} para os próximos lotes.` : ""}`, "ok");
     } else setP("O navegador bloqueou a cópia. Clique de novo ou use “Baixar CSV”.", "err");
   }
   async function applyLinks() {
@@ -287,10 +311,11 @@
     c.innerHTML = (state.pCollecting ? ICON.stop : ICON.play) + `<span>${state.pCollecting ? "Parar" : "Coletar produtos"}</span>`;
     c.disabled = !onMl;
     $("p-clear").disabled = state.pCollecting || sm.total === 0;
-    $("p-copy-pending").textContent = `Copiar pendentes (${sm.pending})`;
-    $("p-copy-all").textContent = `Copiar todos (${sm.total})`;
+    const nextN = Math.min(K.MAX_BATCH, sm.pending);
+    $("p-copy-pending").textContent = sm.pending ? `Copiar próximos ${nextN}${sm.pending > nextN ? ` (restam ${sm.pending - nextN})` : ""}` : "Nenhum pendente";
+    $("p-copy-all").textContent = `Recopiar último lote (${state.batch.length})`;
     $("p-copy-pending").disabled = sm.pending === 0;
-    $("p-copy-all").disabled = sm.total === 0;
+    $("p-copy-all").disabled = K.linksFor(state.products, "batch", state.batch).ids.length === 0;
     $("p-apply").disabled = sm.total === 0;
     $("p-csv").disabled = $("p-json").disabled = sm.total === 0;
     const m = state.pMsg;
@@ -335,22 +360,26 @@
   // ---------- desenho ----------
   function renderList(captures) {
     const b = K.breakdown(captures);
-    const key = `${b.total}:${b.ml}`;
+    const key = `${b.total}:${b.ml}:${state.filter}`;
     if (key === state.listKey) return;
     state.listKey = key;
     const list = $("list");
     list.textContent = "";
-    if (b.ml === 0) {
-      const d = document.createElement("div"); d.className = "empty"; d.textContent = b.total ? "Nenhum cupom do Mercado Livre nesta captura." : "Nada na lista ainda."; list.appendChild(d);
-      return;
+    const items = state.filter === "ml" ? b.mlItems : b.otherItems;
+    if (items.length === 0) {
+      const d = document.createElement("div"); d.className = "empty";
+      d.textContent = !b.total ? "Nada na lista ainda." : state.filter === "ml" ? "Nenhum cupom do Mercado Livre nesta captura." : "Nenhum cupom de outras lojas.";
+      list.appendChild(d); return;
     }
-    for (const it of b.mlItems.slice(0, 120)) {
+    if (state.filter === "other") { const n = document.createElement("div"); n.className = "more"; n.textContent = "Estes cupons NÃO são do Mercado Livre e não serão importados."; list.appendChild(n); }
+    for (const it of items.slice(0, 120)) {
       const row = document.createElement("div"); row.className = "item";
       const code = document.createElement("code"); code.textContent = String(it.code || "(sem código)");
+      const tag = document.createElement("em"); tag.className = "tag" + (state.filter === "ml" ? " ml" : ""); tag.textContent = state.filter === "ml" ? "ML" : String((it.store && (it.store.name || it.store.slug)) || "outra loja");
       const small = document.createElement("small"); small.textContent = String(it.description || "");
-      row.append(code, small); list.appendChild(row);
+      row.append(code, tag, small); list.appendChild(row);
     }
-    if (b.ml > 120) { const m = document.createElement("div"); m.className = "more"; m.textContent = `+ ${b.ml - 120} cupons`; list.appendChild(m); }
+    if (items.length > 120) { const m = document.createElement("div"); m.className = "more"; m.textContent = `+ ${items.length - 120} cupons`; list.appendChild(m); }
   }
 
   function render() {
@@ -371,11 +400,17 @@
 
     const s = store.summary();
     const captures = store.list();
+    const bk0 = K.breakdown(captures);
     const here = site === "oc";
     $("n-items").textContent = String(s.itemsCaptured);
     $("n-ml").textContent = String(K.breakdown(captures).ml);
     $("n-pages").textContent = s.pagesExpected !== null ? `${s.pagesCaptured}/${s.pagesExpected}` : String(s.pagesCaptured);
-    $("info").textContent = here ? K.infoText({ collecting: state.collecting, summary: s, outcome: state.outcome }) : "Para coletar cupons, abra https://ofertachina.com.br/cupons.";
+    const when = state.savedAt ? new Date(state.savedAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+    $("info").textContent = here ? K.infoText({ collecting: state.collecting, summary: s, outcome: state.outcome })
+      : s.itemsCaptured ? `Captura salva da Ofertas da China (${when}). ${K.infoText({ collecting: false, summary: s, outcome: null })} Você já pode validar/enviar daqui.`
+      : "Nenhuma captura salva. Para coletar cupons, abra https://ofertachina.com.br/cupons.";
+    $("f-ml").className = "chip" + (state.filter === "ml" ? " on" : ""); $("f-ot").className = "chip" + (state.filter === "other" ? " on" : "");
+    $("f-ml").textContent = `Mercado Livre (${bk0.ml})`; $("f-ot").textContent = `Outras lojas (${bk0.other})`;
     const bk = K.breakdown(captures);
     $("others").textContent = bk.other ? "Outras lojas (não serão importadas): " + bk.others.map((o) => `${o.name} ${o.count}`).join(" · ") : "";
     renderList(captures);
@@ -413,11 +448,13 @@
   $("min").addEventListener("click", () => { state.settings.minimized = true; saveSettings(); render(); });
   $("fab").addEventListener("click", () => { state.settings.minimized = false; saveSettings(); render(); });
   $("collect").addEventListener("click", () => { if (state.collecting) state.stop = true; else collect(); });
-  $("clear").addEventListener("click", () => { store.clear(); state.outcome = null; state.result = null; state.listKey = ""; setResult(""); setDetail(""); render(); });
+  $("clear").addEventListener("click", () => { store.clear(); persistCaptures(); state.outcome = null; state.result = null; state.listKey = ""; setResult(""); setDetail(""); render(); });
   $("dry").addEventListener("click", () => run("dry"));
   $("send").addEventListener("click", () => run("real"));
   $("confirm-real").addEventListener("change", render);
   $("confirm-partial").addEventListener("change", render);
+  $("f-ml").addEventListener("click", () => { state.filter = "ml"; state.listKey = ""; render(); });
+  $("f-ot").addEventListener("click", () => { state.filter = "other"; state.listKey = ""; render(); });
   $("tab-p").addEventListener("click", () => { state.tab = "products"; render(); });
   $("tab-c").addEventListener("click", () => { state.tab = "coupons"; render(); });
   $("p-collect").addEventListener("click", () => { if (state.pCollecting) state.pStop = true; else collectProducts(); });
@@ -427,7 +464,7 @@
     state.pListKey = ""; await saveProducts([], []); setP("Lista de produtos limpa.", "");
   });
   $("p-copy-pending").addEventListener("click", () => copyLinks("pending"));
-  $("p-copy-all").addEventListener("click", () => copyLinks("all"));
+  $("p-copy-all").addEventListener("click", () => copyLinks("batch"));
   $("p-apply").addEventListener("click", applyLinks);
   $("p-csv").addEventListener("click", () => download(`produtos-mercadolivre-${Date.now()}.csv`, "text/csv;charset=utf-8", K.toCsv(state.products)));
   $("p-json").addEventListener("click", () => download(`produtos-mercadolivre-${Date.now()}.json`, "application/json", JSON.stringify(state.products, null, 2)));
@@ -468,12 +505,14 @@
     bus.onChange(() => {
       const n = store.summary().itemsCaptured;
       render();
+      persistCaptures();
       if (prevItems === 0 && n > 0) maybeAutoStart(true); // 1ª resposta de uma captura vazia (abertura da lista ou depois de Limpar)
       prevItems = n;
     });
   }
   try { // mantém a lista igual entre abas do Mercado Livre (ex.: busca e gerador de afiliados)
     chrome.storage.onChanged.addListener((ch, area) => {
+      if (area === "local" && ch[CAPTURES_KEY] && !bus) { restoreCaptures(ch[CAPTURES_KEY].newValue); render(); }
       if (area !== "local" || !(ch[PRODUCTS_KEY] || ch[BATCH_KEY])) return;
       if (ch[PRODUCTS_KEY]) state.products = Array.isArray(ch[PRODUCTS_KEY].newValue) ? ch[PRODUCTS_KEY].newValue : [];
       if (ch[BATCH_KEY]) state.batch = Array.isArray(ch[BATCH_KEY].newValue) ? ch[BATCH_KEY].newValue : [];
@@ -491,6 +530,7 @@
     (document.body || document.documentElement).appendChild(host);
     await loadSettings();
     await loadProducts();
+    await loadCaptures();
     render();
     refreshAuth();
     maybeAutoStart();

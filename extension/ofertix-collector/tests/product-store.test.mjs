@@ -76,3 +76,21 @@ test("CSV: separador ;, BOM, aspas escapadas e colunas esperadas", () => {
   assert.match(csv, /;sim;/);
   assert.deepEqual(K.summaryOf([P(1, { affiliate_url: "https://meli.la/A" }), P(2)]), { total: 2, withAffiliate: 1, pending: 1 });
 });
+
+test("lotes de no máximo 30 links (limite do gerador do Mercado Livre): próximos pendentes, sobra e recopiar o último lote", () => {
+  const list = Array.from({ length: 75 }, (_, i) => P(i + 1));
+  const a = K.linksFor(list, "pending");
+  assert.equal(a.ids.length, 30); assert.equal(a.left, 45); assert.equal(a.text.split("\n").length, 30);
+  assert.deepEqual(a.ids, list.slice(0, 30).map((p) => p.id));
+  const r = K.applyAffiliateLinks(list, a.ids.map((_, i) => `https://meli.la/L${i}`).join("\n"), a.ids);
+  assert.equal(r.ok, true); assert.equal(r.applied, 30);
+  assert.equal(r.products.filter((p) => p.affiliate_url).length, 30);
+  assert.equal(r.products[30].affiliate_url, null);
+  const b = K.linksFor(r.products, "pending"); // o 2º lote começa no 31º produto
+  assert.equal(b.ids[0], list[30].id); assert.equal(b.left, 15);
+  assert.deepEqual(K.linksFor(r.products, "batch", a.ids).ids, a.ids); // recopiar o lote anterior
+  assert.equal(K.linksFor(list, "all").ids.length, 30);
+  // colar mais links do que o lote => nada é aplicado
+  const bad = K.applyAffiliateLinks(list, Array.from({ length: 31 }, (_, i) => `https://meli.la/X${i}`).join("\n"), a.ids);
+  assert.equal(bad.ok, false); assert.equal(bad.applied, 0);
+});

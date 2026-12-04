@@ -65,10 +65,23 @@
     return { total: products.length, withAffiliate, pending: products.length - withAffiliate };
   }
 
-  /** Links para colar no gerador do Mercado Livre. `pending`: só os sem link de afiliado. Devolve também a ordem (lote). */
-  function linksFor(products, mode) {
-    const sel = mode === "all" ? products : products.filter((p) => !p.affiliate_url);
-    return { ids: sel.map((p) => p.id), urls: sel.map((p) => p.url), text: sel.map((p) => p.url).join("\n") };
+  /** O gerador de links do Mercado Livre aceita no máximo 30 URLs por vez. */
+  const MAX_BATCH = 30;
+
+  /**
+   * Próximo lote de links para o gerador do Mercado Livre (no máximo 30, na ordem da lista).
+   * `pending`: só os sem link de afiliado; `all`: qualquer produto; `batch`: de novo o último lote copiado (`batchIds`).
+   * Devolve também a ordem (ids) e quantos ainda ficam de fora.
+   */
+  function linksFor(products, mode, batchIds) {
+    let sel;
+    if (mode === "batch") {
+      const byId = new Map(products.map((p) => [p.id, p]));
+      sel = (Array.isArray(batchIds) ? batchIds : []).map((id) => byId.get(id)).filter(Boolean);
+    } else sel = mode === "all" ? products : products.filter((p) => !p.affiliate_url);
+    const left = Math.max(0, sel.length - MAX_BATCH);
+    sel = sel.slice(0, MAX_BATCH);
+    return { ids: sel.map((p) => p.id), urls: sel.map((p) => p.url), text: sel.map((p) => p.url).join("\n"), left };
   }
 
   /**
@@ -114,7 +127,7 @@
     return "﻿" + [head.join(";"), ...rows].join("\r\n");
   }
 
-  const api = { mlId, canonicalUrl, parseLinks, isAffiliateUrl, mergeProducts, summaryOf, linksFor, applyAffiliateLinks, toCsv };
+  const api = { mlId, canonicalUrl, parseLinks, isAffiliateUrl, mergeProducts, summaryOf, linksFor, MAX_BATCH, applyAffiliateLinks, toCsv };
   root.OfertixCollector = Object.assign(root.OfertixCollector || {}, api);
   if (typeof module !== "undefined" && module.exports) module.exports = root.OfertixCollector;
 })(typeof globalThis !== "undefined" ? globalThis : self);
