@@ -73,7 +73,8 @@
 
   function summaryOf(products) {
     const withAffiliate = products.filter((p) => p.affiliate_url).length;
-    return { total: products.length, withAffiliate, pending: products.length - withAffiliate };
+    const rejected = products.filter((p) => !p.affiliate_url && p.affiliate_status === "recusado").length;
+    return { total: products.length, withAffiliate, rejected, pending: products.length - withAffiliate - rejected };
   }
 
   /** O gerador de links do Mercado Livre aceita no máximo 30 URLs por vez. */
@@ -89,7 +90,7 @@
     if (mode === "batch") {
       const byId = new Map(products.map((p) => [p.id, p]));
       sel = (Array.isArray(batchIds) ? batchIds : []).map((id) => byId.get(id)).filter(Boolean);
-    } else sel = mode === "all" ? products : products.filter((p) => !p.affiliate_url);
+    } else sel = mode === "all" ? products : products.filter((p) => !p.affiliate_url && p.affiliate_status !== "recusado");
     const left = Math.max(0, sel.length - MAX_BATCH);
     sel = sel.slice(0, MAX_BATCH);
     return { ids: sel.map((p) => p.id), urls: sel.map((p) => p.url), text: sel.map((p) => p.url).join("\n"), left };
@@ -101,8 +102,11 @@
    *  2) por ordem: a quantidade colada é exatamente a do último lote copiado (links curtos meli.la não trazem o id).
    * Qualquer dúvida (link estranho, repetido, quantidade diferente) => NADA é aplicado.
    */
-  function applyAffiliateLinks(products, text, batchIds) {
-    const urls = parseLinks(text);
+  const REJECT_LINE = /requisit|n[aã]o cumpre|indispon[ií]vel|n[aã]o foi poss[ií]vel|n[aã]o p[oô]de|inv[aá]lid|erro/i;
+
+  function applyAffiliateLinks(products, text, batchIds, rejectedLines) {
+    const raw = String(text || "");
+    const urls = parseLinks(raw);
     if (urls.length === 0) return { ok: false, applied: 0, products, message: "Nenhum link foi encontrado no texto colado." };
     const bad = urls.filter((u) => !isAffiliateUrl(u));
     if (bad.length) return { ok: false, applied: 0, products, message: `${bad.length} link(s) não parecem links do Mercado Livre/afiliados (ex.: ${bad[0].slice(0, 60)}). Nada foi aplicado.` };
@@ -112,29 +116,46 @@
     const ids = urls.map((u) => mlId(u));
     let pairs;
     let mode;
+    let rejected = [];
     if (ids.every((id) => id && known.has(id)) && new Set(ids).size === ids.length) {
       pairs = urls.map((u, i) => [ids[i], u]); mode = "id";
     } else {
       const batch = (batchIds || []).filter((id) => known.has(id));
       if (!batch.length) return { ok: false, applied: 0, products, message: "Copie primeiro os links dos produtos (botão Copiar), gere os links de afiliado e cole-os aqui." };
-      if (batch.length !== urls.length) {
-        return { ok: false, applied: 0, products, message: `Foram colados ${urls.length} links, mas o último lote copiado tinha ${batch.length} produtos. Nada foi aplicado (a ordem não pode ser garantida).` };
+      // O gerador mantém uma linha por produto: o produto recusado vira um aviso (“não cumpre os requisitos…”) NO MESMO LUGAR.
+      const seq = [];
+      for (const line of raw.split(/\r?\n/)) {
+        const t = line.trim();
+        if (!t) continue;
+        if (/https?:\/\//i.test(t)) seq.push("link");
+        else if (REJECT_LINE.test(t)) seq.push("rejeitado");
       }
-      pairs = batch.map((id, i) => [id, urls[i]]); mode = "order";
+      const auto = seq.length === batch.length && seq.includes("rejeitado") ? seq.map((s, i) => (s === "rejeitado" ? i + 1 : 0)).filter(Boolean) : [];
+      const manual = [...new Set((rejectedLines || []).filter((n) => Number.isInteger(n)))].sort((a, b2) => a - b2);
+      if (manual.some((n) => n < 1 || n > batch.length)) return { ok: false, applied: 0, products, message: `Linha recusada fora do lote (o lote tem ${batch.length} linhas). Nada foi aplicado.` };
+      if (auto.length && manual.length && auto.join() !== manual.join()) return { ok: false, applied: 0, products, message: `As linhas recusadas informadas (${manual.join(", ")}) não batem com os avisos colados (${auto.join(", ")}). Nada foi aplicado.` };
+      const rej = new Set(auto.length ? auto : manual);
+      if (batch.length - rej.size !== urls.length) {
+        const dica = rej.size === 0 && urls.length < batch.length ? ` Se o gerador recusou algum produto, cole também a linha de aviso ou informe o número da linha recusada (ex.: 8).` : "";
+        return { ok: false, applied: 0, products, message: `Foram colados ${urls.length} links, mas o último lote copiado tinha ${batch.length} produtos${rej.size ? ` (${rej.size} recusado(s))` : ""}. Nada foi aplicado (a ordem não pode ser garantida).${dica}` };
+      }
+      pairs = []; let k = 0;
+      batch.forEach((id, i) => { if (rej.has(i + 1)) rejected.push(id); else pairs.push([id, urls[k++]]); });
+      mode = "order";
     }
     const map = new Map(pairs);
-    const next = products.map((p) => (map.has(p.id) ? { ...p, affiliate_url: map.get(p.id) } : p));
-    return { ok: true, applied: pairs.length, mode, products: next, message: `${pairs.length} links de afiliado aplicados (${mode === "id" ? "pelo código do produto" : "pela ordem do lote copiado"}).` };
+    const rej = new Set(rejected);
+    const next = products.map((p) => (map.has(p.id) ? { ...p, affiliate_url: map.get(p.id), affiliate_status: null } : rej.has(p.id) ? { ...p, affiliate_url: null, affiliate_status: "recusado" } : p));
+    const extra = rejected.length ? ` ${rejected.length} produto(s) recusado(s) pelo programa de afiliados (marcados e fora dos próximos lotes).` : "";
+    return { ok: true, applied: pairs.length, rejected, mode, products: next, message: `${pairs.length} links de afiliado aplicados (${mode === "id" ? "pelo código do produto" : "pela ordem do lote copiado"}).${extra}` };
   }
-
   const csvCell = (v) => {
     const s = v === null || v === undefined ? "" : String(v);
     return /[",\n\r;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  /** CSV com separador ";" (Excel pt-BR) e BOM UTF-8. */
   function toCsv(products) {
-    const head = ["id", "titulo", "preco", "preco_anterior", "desconto", "frete_gratis", "link", "link_afiliado", "imagem"];
-    const rows = products.map((p) => [p.id, p.title, p.price, p.old_price, p.discount, p.free_shipping ? "sim" : "", p.url, p.affiliate_url, p.image].map(csvCell).join(";"));
+    const head = ["id", "titulo", "preco", "preco_anterior", "desconto", "frete_gratis", "link", "link_afiliado", "imagem", "status"];
+    const rows = products.map((p) => [p.id, p.title, p.price, p.old_price, p.discount, p.free_shipping ? "sim" : "", p.url, p.affiliate_url, p.image, p.affiliate_url ? "afiliado" : p.affiliate_status === "recusado" ? "recusado" : "pendente"].map(csvCell).join(";"));
     return "﻿" + [head.join(";"), ...rows].join("\r\n");
   }
 

@@ -62,6 +62,7 @@ pre.detail { margin: 8px 0 0; padding: 8px; max-height: 140px; overflow: auto; b
 .prod .t { flex: 1; min-width: 0; }
 .prod .t b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prod .t small { color: #8d90a0; }
+.prod .ok.bad { color: #f85149; }
 .prod .ok { color: #3fb950; font-size: 11px; font-weight: 700; flex: none; }
 textarea.paste { width: 100%; min-height: 72px; margin-top: 4px; padding: 9px 10px; resize: vertical; background: #1b1d26; border: 1px solid #2a2c37; border-radius: 9px; color: #fff; font: 12px ui-monospace, Menlo, Consolas, monospace; }
 .fab { width: 48px; height: 48px; border-radius: 15px; border: 1px solid #2a2c37; background: #14151b; cursor: pointer; display: grid; place-items: center; box-shadow: 0 10px 30px rgba(0,0,0,.5); position: relative; }

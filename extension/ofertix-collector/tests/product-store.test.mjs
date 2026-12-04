@@ -79,7 +79,7 @@ test("CSV: separador ;, BOM, aspas escapadas e colunas esperadas", () => {
   assert.ok(csv.startsWith("﻿id;titulo;preco;preco_anterior;desconto;frete_gratis;link;link_afiliado;imagem"));
   assert.match(csv, /"Tênis ""Pro""; azul"/);
   assert.match(csv, /;sim;/);
-  assert.deepEqual(K.summaryOf([P(1, { affiliate_url: "https://meli.la/A" }), P(2)]), { total: 2, withAffiliate: 1, pending: 1 });
+  assert.deepEqual(K.summaryOf([P(1, { affiliate_url: "https://meli.la/A" }), P(2)]), { total: 2, withAffiliate: 1, rejected: 0, pending: 1 });
 });
 
 test("lotes de no máximo 30 links (limite do gerador do Mercado Livre): próximos pendentes, sobra e recopiar o último lote", () => {
@@ -98,4 +98,27 @@ test("lotes de no máximo 30 links (limite do gerador do Mercado Livre): próxim
   // colar mais links do que o lote => nada é aplicado
   const bad = K.applyAffiliateLinks(list, Array.from({ length: 31 }, (_, i) => `https://meli.la/X${i}`).join("\n"), a.ids);
   assert.equal(bad.ok, false); assert.equal(bad.applied, 0);
+});
+
+test("produto recusado pelo gerador (aviso no lugar do link): os demais casam pela posição e o recusado sai dos próximos lotes", () => {
+  const list = [1, 2, 3, 4].map((n) => P(n));
+  const batch = list.map((p) => p.id);
+  const warn = "⚠️ Este produto não cumpre com os requisitos do Programa de Afiliados";
+  // 1) o aviso veio colado junto: detectado sozinho
+  const r = K.applyAffiliateLinks(list, `https://meli.la/A\nhttps://meli.la/B\n${warn}\nhttps://meli.la/D`, batch);
+  assert.equal(r.ok, true); assert.deepEqual(r.rejected, [P(3).id]);
+  assert.deepEqual(r.products.map((p) => p.affiliate_url), ["https://meli.la/A", "https://meli.la/B", null, "https://meli.la/D"]);
+  assert.equal(r.products[2].affiliate_status, "recusado");
+  assert.deepEqual(K.summaryOf(r.products), { total: 4, withAffiliate: 3, rejected: 1, pending: 0 });
+  assert.deepEqual(K.linksFor(r.products, "pending").ids, []); // recusado não volta para o lote
+  assert.match(K.toCsv(r.products), /;recusado/);
+  // 2) o aviso não veio: informando a linha recusada (3), também aplica
+  const m = K.applyAffiliateLinks(list, "https://meli.la/A\nhttps://meli.la/B\nhttps://meli.la/D", batch, [3]);
+  assert.equal(m.ok, true); assert.equal(m.products[3].affiliate_url, "https://meli.la/D"); assert.equal(m.products[2].affiliate_status, "recusado");
+  // 3) faltou link e nada foi informado: não aplica e explica o que fazer
+  const n = K.applyAffiliateLinks(list, "https://meli.la/A\nhttps://meli.la/B\nhttps://meli.la/D", batch);
+  assert.equal(n.ok, false); assert.match(n.message, /informe o número da linha recusada/);
+  // 4) avisos e linhas informadas que não batem, ou linha fora do lote: nada é aplicado
+  assert.equal(K.applyAffiliateLinks(list, `https://meli.la/A\nhttps://meli.la/B\n${warn}\nhttps://meli.la/D`, batch, [2]).ok, false);
+  assert.equal(K.applyAffiliateLinks(list, "https://meli.la/A\nhttps://meli.la/B\nhttps://meli.la/D", batch, [9]).ok, false);
 });

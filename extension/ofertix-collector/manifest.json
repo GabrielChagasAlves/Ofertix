@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Ofertix Collector",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Captura os cupons que a página da Ofertas da China já carrega e os envia, para revisão, ao Ofertix.",
   "permissions": [
     "storage"

@@ -96,6 +96,7 @@
         <label class="f" style="display:block;margin-top:10px;color:#aeb1c0">Cole aqui os links de afiliado gerados no Mercado Livre (um por linha):
           <textarea class="paste" id="p-paste" placeholder="https://meli.la/..."></textarea>
         </label>
+        <input class="paste" id="p-rej" style="height:auto;padding:7px 9px;margin-top:6px" placeholder="Linhas recusadas pelo gerador (opcional), ex.: 8, 15">
         <button class="send" id="p-apply">${ICON.send}<span>Aplicar links de afiliado em todos</span></button>
         <div class="row">
           <button class="btn" id="p-csv">Baixar CSV</button>
@@ -287,11 +288,12 @@
     } else setP("O navegador bloqueou a cópia. Clique de novo ou use “Baixar CSV”.", "err");
   }
   async function applyLinks() {
-    const r = K.applyAffiliateLinks(state.products, $("p-paste").value, state.batch);
+    const rejected = $("p-rej").value.split(/[^0-9]+/).filter(Boolean).map(Number);
+    const r = K.applyAffiliateLinks(state.products, $("p-paste").value, state.batch, rejected);
     if (!r.ok) { setP(r.message, "err"); return; }
     await saveProducts(r.products);
-    $("p-paste").value = "";
-    setP(r.message, "ok");
+    $("p-paste").value = ""; $("p-rej").value = "";
+    setP(r.message, r.rejected && r.rejected.length ? "warn" : "ok");
   }
   function download(name, mime, content) {
     const a = document.createElement("a");
@@ -305,7 +307,7 @@
     $("p-pend").textContent = String(sm.pending);
     const onMl = site === "ml";
     $("p-info").textContent = !onMl ? "Abra uma busca, categoria ou oferta do Mercado Livre para coletar produtos."
-      : sm.total ? `${sm.total} produtos guardados. ${sm.pending ? `Copie os ${sm.pending} links pendentes, gere os links de afiliado e cole-os aqui.` : "Todos já têm link de afiliado."}`
+      : sm.total ? `${sm.total} produtos guardados. ${sm.pending ? `Copie os ${sm.pending} links pendentes, gere os links de afiliado e cole-os aqui.` : "Nenhum pendente."}${sm.rejected ? ` ${sm.rejected} recusado(s) pelo programa de afiliados.` : ""}`
       : "Pronta para coleta. Abra uma busca ou categoria e toque em coletar.";
     const c = $("p-collect");
     c.innerHTML = (state.pCollecting ? ICON.stop : ICON.play) + `<span>${state.pCollecting ? "Parar" : "Coletar produtos"}</span>`;
@@ -321,7 +323,7 @@
     const m = state.pMsg;
     $("p-result").textContent = m ? m.text : "";
     $("p-result").className = "result" + (m && m.tone ? " " + m.tone : "");
-    const key = state.products.map((p) => p.id + (p.affiliate_url || "")).join(",") + "|" + state.batch.join(",");
+    const key = state.products.map((p) => p.id + (p.affiliate_url || p.affiliate_status || "")).join(",") + "|" + state.batch.join(",");
     if (key === state.pListKey) return;
     state.pListKey = key;
     const list = $("p-list");
@@ -339,6 +341,7 @@
       if (ln) { const tag = document.createElement("em"); tag.className = "tag ml"; tag.textContent = `linha ${ln}`; sm2.append(" ", tag); }
       t.append(b, sm2); row.append(img, t);
       if (p.affiliate_url) { const ok = document.createElement("span"); ok.className = "ok"; ok.textContent = "✓ " + p.affiliate_url.replace(/^https:\/\//, ""); row.appendChild(ok); }
+      else if (p.affiliate_status === "recusado") { const bad = document.createElement("span"); bad.className = "ok bad"; bad.textContent = "RECUSADO"; bad.title = "O programa de afiliados do Mercado Livre não aceitou este produto (ex.: indisponível)."; row.appendChild(bad); }
       list.appendChild(row);
     }
     if (state.products.length > 150) { const m2 = document.createElement("div"); m2.className = "more"; m2.textContent = `Mostrando os 150 primeiros de ${state.products.length}. O CSV traz todos.`; list.appendChild(m2); }
