@@ -65,3 +65,10 @@ Ajustes de dados que continuam possíveis: termos em `search_terms` e palavras-c
 permissão `products.import`, revalida tudo no servidor, grava produto + link `ready` (source `extension`) + anúncio e pede
 a oferta ao offer-generator (pendente). Nunca publica. Na extensão: aba Produtos → "Validar envio" / "Enviar ao Ofertix"
 (com caixa de confirmação). Teste: `npm run test:product-import`.
+
+## Estado em produção (2026-12-05)
+- Migrations `20261205000000` e `20261205010000` aplicadas; estoque antigo apagado (9.928 produtos / 8.949 ofertas), cópia em `backup_20261205` (mesmo banco; apagar o schema quando não precisar mais).
+- Ciclo, limpeza (00:10 SP) e aprovação automática LIGADOS; descoberta do ML desligada.
+- Shopee: a função `shopee-sync` implantada é mais nova que a do repositório (origem manual, auditoria por item) e **não foi substituída**. A ampliação da busca foi feita por cadência: execuções a cada 5 min entre 20:00 e 23:55 (SP), ~48 lotes por noite. O filtro de nota e o multilote ficaram de fora; para trazê-los, portar para a versão implantada (não a do repo).
+- `product-extension-import` publicada (verify_jwt). `admin-user-management` NÃO foi republicada: a permissão `products.import` só pode ser concedida a não-admins depois disso.
+- Reverter tudo: `select daily_cycle_apply_cron(false)`.
