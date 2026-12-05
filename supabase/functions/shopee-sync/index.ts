@@ -7,6 +7,11 @@ const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}") as R
 const SERVICE_KEY = secretKeys.default ?? "";
 const SHOPEE_URL = "https://open-api.affiliate.shopee.com.br/graphql";
 const BATCH_SIZE = 250;
+// Ciclo diário: na janela da noite cada execução lê alguns lotes seguidos (até o orçamento de tempo) em vez de um só.
+const MAX_BATCHES_PER_RUN = 4;
+const TIME_BUDGET_MS = 60_000;
+// Produto com avaliação (1 a 5) abaixo disto não é "realmente interessante". Sem avaliação informada, não é descartado.
+const MIN_ITEM_RATING = 4.3;
 
 const FEEDS_QUERY = `query ListItemFeeds {
   listItemFeeds(feedMode: FULL) {
@@ -107,7 +112,7 @@ const parseRow = (value: unknown): RecordValue => {
 
 const normalText = (value: string) => value
   .normalize("NFD")
-  .replace(/[\u0300-\u036f]/g, "")
+  .replace(/[̀-ͯ]/g, "")
   .toLowerCase();
 
 const isIncluded = (text: string, values: unknown) =>
@@ -143,10 +148,27 @@ const extractVariations = (source: RecordValue) => {
   });
 };
 const resolveOrigin = (source: RecordValue) => {
-  const country = asText(pick(source, ["country_of_origin", "countryOfOrigin", "origin_country", "originCountry", "item_origin", "itemOrigin"]), 120);
-  if (!country) return { originType: "unknown", originCountry: null };
-  const normalized = normalText(country);
-  return { originType: ["br", "brasil", "brazil", "made in brazil"].includes(normalized) ? "national" : "imported", originCountry: country };
+  // Considera somente dados logísticos de envio/estoque. País de fabricação
+  // (country_of_origin) não determina a modalidade nacional/importado do Ofertix.
+  const rawCountry = pick(source, [
+    "shipping_from_country", "shippingFromCountry", "ship_from_country", "shipFromCountry",
+    "warehouse_country", "warehouseCountry", "delivery_from_country", "deliveryFromCountry",
+    "dispatch_country", "dispatchCountry", "fulfillment_country", "fulfillmentCountry",
+  ]);
+  const country = asText(rawCountry, 120);
+  if (country) {
+    const normalized = normalText(country);
+    const isBrazil = ["br", "brasil", "brazil", "bra"].includes(normalized);
+    return { originType: isBrazil ? "national" : "imported", originCountry: country, originSource: "shopee_shipping_location" };
+  }
+  const crossBorder = pick(source, ["is_cross_border", "isCrossBorder", "cross_border", "crossBorder", "is_cb", "isCb"]);
+  if (crossBorder === true || ["true", "1", "yes", "sim"].includes(String(crossBorder ?? "").toLowerCase())) {
+    return { originType: "imported", originCountry: null, originSource: "shopee_cross_border_flag" };
+  }
+  if (crossBorder === false || ["false", "0", "no", "nao", "não"].includes(String(crossBorder ?? "").toLowerCase())) {
+    return { originType: "national", originCountry: "BR", originSource: "shopee_cross_border_flag" };
+  }
+  return { originType: "unknown", originCountry: null, originSource: null };
 };
 
 Deno.serve(async (request) => {
@@ -187,6 +209,7 @@ Deno.serve(async (request) => {
     .single();
 
   if (runError || !run) return json({ error: "RUN_CREATION_FAILED" }, 500);
+  const runItems: RecordValue[] = [];
 
   const finish = async (status: "succeeded" | "failed", details: RecordValue) => {
     const finishedAt = new Date().toISOString();
@@ -202,6 +225,12 @@ Deno.serve(async (request) => {
       error_message: typeof details.error === "string" ? details.error.slice(0, 500) : null,
       metrics: details,
     }).eq("id", run.id);
+    if (runItems.length) {
+      const { error: auditError } = await admin.from("automation_run_items").insert(
+        runItems.map((item) => ({ ...item, run_id: run.id, function_name: "shopee-sync" })),
+      );
+      if (auditError) console.error("Falha ao salvar auditoria individual da Shopee:", auditError.message);
+    }
   };
 
   try {
@@ -237,7 +266,20 @@ Deno.serve(async (request) => {
     const feedId = asText(selectedFeed.datafeedId, 256);
     if (!feedId) throw new Error("SHOPEE_FEED_ID_MISSING");
 
-    const offset = feedId === state.feed_id ? Math.max(0, Number(state.next_offset) || 0) : 0;
+    const runStartedMs = Date.now();
+    let offset = feedId === state.feed_id ? Math.max(0, Number(state.next_offset) || 0) : 0;
+    const firstOffset = offset;
+    const totals: Record<string, number> = {
+      rowsReceived: 0, rowsValid: 0, rowsRejectedByRules: 0, rowsRejectedByRating: 0, ruleMatchesCreated: 0,
+      productsCreated: 0, productsUpdated: 0, listingsUpserted: 0, pricesRefreshed: 0, variationsUpserted: 0,
+      affiliateLinksCreated: 0, affiliateLinkErrors: 0,
+      rowsWithReliableOrigin: 0, rowsWithUnknownOrigin: 0,
+    };
+    let batchesRun = 0;
+    let lastHasMore = false;
+    let lastNextOffset = offset;
+    let lastDiagnostics: RecordValue = {};
+    for (;;) {
     const dataResult = await shopeeRequest(appId, appSecret, DATA_QUERY, {
       datafeedId: feedId,
       offset,
@@ -258,36 +300,48 @@ Deno.serve(async (request) => {
       const explicitDiscount = asNumber(pick(source, ["discount_percentage", "discount_percent", "discountPercent"]));
       const discountPercent = originalPrice !== null && price !== null && originalPrice > price ? Math.round(((originalPrice - price) / originalPrice) * 10_000) / 100 : explicitDiscount;
       const origin = resolveOrigin(source);
-      return { externalId, title, price, originalPrice, discountPercent, source,
+      const rating = asNumber(pick(source, ["item_rating", "itemRating", "rating"]));
+      return { externalId, title, price, originalPrice, discountPercent, source, rating,
         imageUrl: asText(pick(source, ["image_link", "imageLink", "image_url", "imageUrl", "image"]), 2_000),
         productUrl: asText(pick(source, ["item_link", "itemLink", "product_link", "productLink", "original_link", "originalLink", "url"]), 2_000),
         category: asText(pick(source, ["global_category2", "global_category1", "category_name", "categoryName", "category"]), 500),
         brand: asText(pick(source, ["brand_name", "brandName", "brand"]), 500),
         currency: asText(pick(source, ["currency", "currency_code", "currencyCode"]), 12) ?? "BRL",
-        originType: origin.originType, originCountry: origin.originCountry, variations: extractVariations(source),
+        originType: origin.originType, originCountry: origin.originCountry, originSource: origin.originSource, variations: extractVariations(source),
       };
-    }).filter((item) => item.externalId && /^\\d+$/.test(item.externalId) && item.title && item.price !== null);
+    }).filter((item) => item.externalId && /^\d+$/.test(item.externalId) && item.title && item.price !== null);
 
     // Refresh prices for known products even when they no longer match active offer rules.
     const refreshIds = [...new Set(mapped.map((item) => item.externalId).filter((id): id is string => Boolean(id)))];
     const { data: refreshProducts, error: refreshProductsError } = refreshIds.length
-      ? await admin.from("products").select("id,external_id").eq("marketplace_id", marketplace.id).in("external_id", refreshIds)
+      ? await admin.from("products").select("id,external_id,origin_type_source").eq("marketplace_id", marketplace.id).in("external_id", refreshIds)
       : { data: [], error: null };
     if (refreshProductsError) throw new Error("PRICE_REFRESH_LOOKUP_FAILED");
-    const refreshMap = new Map((refreshProducts ?? []).map((item) => [item.external_id, item.id]));
+    const refreshMap = new Map((refreshProducts ?? []).map((item) => [item.external_id, item]));
     const priceSyncedAt = new Date().toISOString();
     let pricesRefreshed = 0;
     const refreshRows = mapped.filter((item) => refreshMap.has(item.externalId as string));
     for (let index = 0; index < refreshRows.length; index += 25) {
       const batch = refreshRows.slice(index, index + 25);
       const results = await Promise.all(batch.map(async (item) => {
-        const productId = refreshMap.get(item.externalId as string);
+        const existingProduct = refreshMap.get(item.externalId as string);
+        const productId = existingProduct?.id;
         const update: RecordValue = { price: item.price, original_price: item.originalPrice, discount_percent: item.discountPercent, price_synced_at: priceSyncedAt, updated_at: priceSyncedAt };
-        if (item.originType !== "unknown") { update.origin_type = item.originType; update.origin_country = item.originCountry; update.origin_source = "shopee_affiliate_feed"; }
+        if (item.originType !== "unknown" && existingProduct?.origin_type_source !== "manual") {
+          update.origin_type = item.originType;
+          update.origin_country = item.originCountry;
+          update.origin_type_source = "automatic";
+          update.origin_source = item.originSource;
+        }
         const productUpdate = await admin.from("products").update(update).eq("id", productId);
         if (productUpdate.error) throw productUpdate.error;
         const listingUpdate = await admin.from("marketplace_listings").update({ price: item.price, original_price: item.originalPrice, discount_percent: item.discountPercent, price_synced_at: priceSyncedAt, updated_at: priceSyncedAt }).eq("marketplace_id", marketplace.id).eq("external_item_id", item.externalId);
         if (listingUpdate.error) throw listingUpdate.error;
+        runItems.push({
+          item_type: "price", item_id: productId, external_id: item.externalId, title: item.title,
+          status: "updated", action: "price_refreshed", message: "Preço da Shopee atualizado.",
+          details: { previous_price: null, current_price: item.price, original_price: item.originalPrice, discount_percent: item.discountPercent },
+        });
         return true;
       }));
       pricesRefreshed += results.length;
@@ -319,7 +373,9 @@ Deno.serve(async (request) => {
       termsByCategory.set(term.category_id, terms);
     }
 
-    const eligible = mapped.map((item) => {
+    // Só entra produto bem avaliado: com nota informada (0 < nota <= 5) abaixo de MIN_ITEM_RATING é descartado.
+    const wellRated = mapped.filter((item) => item.rating === null || item.rating <= 0 || item.rating > 5 || item.rating >= MIN_ITEM_RATING);
+    const eligible = wellRated.map((item) => {
       const title = normalText(item.title ?? "");
       const matchedRuleIds = (rulesResult.data ?? []).flatMap((rule) => {
         const category = rule.category ? categoriesByName.get(rule.category) : undefined;
@@ -345,7 +401,7 @@ Deno.serve(async (request) => {
 
     const externalIds = eligible.map((item) => item.externalId as string);
     const { data: existing, error: existingError } = externalIds.length
-      ? await admin.from("products").select("id, external_id, affiliate_url").eq("marketplace_id", marketplace.id).in("external_id", externalIds)
+      ? await admin.from("products").select("id, external_id, affiliate_url, origin_type, origin_type_source, origin_country, origin_source").eq("marketplace_id", marketplace.id).in("external_id", externalIds)
       : { data: [], error: null };
     if (existingError) throw new Error("EXISTING_PRODUCT_LOOKUP_FAILED");
 
@@ -365,7 +421,36 @@ Deno.serve(async (request) => {
       affiliate_url: existingById.get(item.externalId as string)?.affiliate_url ?? null,
       currency: item.currency,
       price_synced_at: now,
-      ...(item.originType !== "unknown" ? { origin_type: item.originType, origin_country: item.originCountry, origin_source: "shopee_affiliate_feed" } : {}),
+      ...(() => {
+        const existingProduct = existingById.get(item.externalId as string);
+        const isManualOrigin = existingProduct?.origin_type_source === "manual";
+        const hasNewOrigin = item.originType !== "unknown";
+        return {
+          // Never send NULL: products.origin_type is NOT NULL.
+          // Preserve manual classifications and retain a previous known origin
+          // when the current marketplace payload cannot determine the origin.
+          origin_type: isManualOrigin
+            ? existingProduct.origin_type
+            : hasNewOrigin
+              ? item.originType
+              : existingProduct?.origin_type ?? "unknown",
+          origin_type_source: isManualOrigin
+            ? "manual"
+            : hasNewOrigin
+              ? "automatic"
+              : existingProduct?.origin_type_source ?? "automatic",
+          origin_country: isManualOrigin
+            ? existingProduct.origin_country
+            : hasNewOrigin
+              ? item.originCountry
+              : existingProduct?.origin_country ?? null,
+          origin_source: isManualOrigin
+            ? existingProduct.origin_source
+            : hasNewOrigin
+              ? item.originSource
+              : existingProduct?.origin_source ?? null,
+        };
+      })(),
       active: true,
       last_seen_at: now,
       updated_at: now,
@@ -377,6 +462,31 @@ Deno.serve(async (request) => {
     if (productError) throw new Error("PRODUCT_UPSERT_FAILED");
 
     const productIds = new Map((savedProducts ?? []).map((item) => [item.external_id, item.id]));
+    for (const item of eligible) {
+      const wasExisting = existingById.has(item.externalId as string);
+      runItems.push({
+        item_type: "product", item_id: productIds.get(item.externalId as string) ?? null,
+        external_id: item.externalId, title: item.title,
+        status: wasExisting ? "updated" : "created",
+        action: wasExisting ? "product_updated" : "product_integrated",
+        message: wasExisting ? "Produto Shopee atualizado e mantido no catálogo." : "Produto Shopee integrado ao catálogo.",
+        details: { price: item.price, original_price: item.originalPrice, discount_percent: item.discountPercent, matched_rule_ids: item.matchedRuleIds, category: item.category },
+      });
+    }
+    const eligibleIds = new Set(eligible.map((item) => item.externalId));
+    const wellRatedIds = new Set(wellRated.map((item) => item.externalId));
+    for (const item of mapped) {
+      if (eligibleIds.has(item.externalId)) continue;
+      const lowRating = !wellRatedIds.has(item.externalId);
+      runItems.push({
+        item_type: "product", external_id: item.externalId, title: item.title,
+        status: "rejected", action: lowRating ? "rejected_by_rating" : "rejected_by_rules",
+        message: lowRating
+          ? "Avaliação abaixo de " + MIN_ITEM_RATING + "."
+          : "Não correspondeu a nenhuma regra ativa de categoria, termo, preço ou desconto.",
+        details: { price: item.price, original_price: item.originalPrice, discount_percent: item.discountPercent, category: item.category, rating: item.rating },
+      });
+    }
     const variationRows = eligible.flatMap((item) => {
       const productId = productIds.get(item.externalId as string);
       if (!productId || !item.variations.length) return [];
@@ -478,15 +588,11 @@ Deno.serve(async (request) => {
     }).eq("singleton", true);
     if (stateUpdateError) throw new Error("SYNC_STATE_UPDATE_FAILED");
 
-    const details = {
-      feedId,
-      feedName: asText(selectedFeed.datafeedName, 160),
-      offset,
-      nextOffset,
-      hasMore,
+    const batchDetails: Record<string, number> = {
       rowsReceived: rows.length,
       rowsValid: productRows.length,
-      rowsRejectedByRules: mapped.length - productRows.length,
+      rowsRejectedByRules: wellRated.length - productRows.length,
+      rowsRejectedByRating: mapped.length - wellRated.length,
       ruleMatchesCreated: ruleMatches.length,
       productsCreated: productRows.filter((item) => !existingById.has(item.external_id as string)).length,
       productsUpdated: productRows.filter((item) => existingById.has(item.external_id as string)).length,
@@ -495,6 +601,48 @@ Deno.serve(async (request) => {
       variationsUpserted: variationRows.length,
       affiliateLinksCreated,
       affiliateLinkErrors,
+      rowsWithReliableOrigin: mapped.filter((item) => item.originType !== "unknown").length,
+      rowsWithUnknownOrigin: mapped.filter((item) => item.originType === "unknown").length,
+    };
+    for (const key of Object.keys(totals)) totals[key] += Number(batchDetails[key] ?? 0);
+    lastDiagnostics = {
+      availableOriginRelatedKeys: [...new Set(mapped.flatMap((item) =>
+        Object.keys(item.source).filter((key) => /ship|warehouse|dispatch|fulfillment|cross.?border|origin|country|delivery/i.test(key))
+      ))].slice(0, 80),
+      sampleColumnKeys: [...new Set(mapped.slice(0, 5).flatMap((item) => Object.keys(item.source)))].slice(0, 100),
+    };
+    lastHasMore = hasMore;
+    lastNextOffset = nextOffset;
+    batchesRun += 1;
+    if (!hasMore || batchesRun >= MAX_BATCHES_PER_RUN || Date.now() - runStartedMs > TIME_BUDGET_MS) break;
+    offset = nextOffset;
+    }
+
+    const details = {
+      feedId,
+      feedName: asText(selectedFeed.datafeedName, 160),
+      offset: firstOffset,
+      nextOffset: lastNextOffset,
+      hasMore: lastHasMore,
+      batches: batchesRun,
+      rowsReceived: totals.rowsReceived,
+      rowsValid: totals.rowsValid,
+      rowsRejectedByRules: totals.rowsRejectedByRules,
+      rowsRejectedByRating: totals.rowsRejectedByRating,
+      ruleMatchesCreated: totals.ruleMatchesCreated,
+      productsCreated: totals.productsCreated,
+      productsUpdated: totals.productsUpdated,
+      listingsUpserted: totals.listingsUpserted,
+      pricesRefreshed: totals.pricesRefreshed,
+      variationsUpserted: totals.variationsUpserted,
+      affiliateLinksCreated: totals.affiliateLinksCreated,
+      affiliateLinkErrors: totals.affiliateLinkErrors,
+      originDiagnostics: {
+        rowsInspected: totals.rowsReceived,
+        rowsWithReliableOrigin: totals.rowsWithReliableOrigin,
+        rowsWithUnknownOrigin: totals.rowsWithUnknownOrigin,
+        ...lastDiagnostics,
+      },
       internationalAndNationalSupported: true,
     };
     await finish("succeeded", details);

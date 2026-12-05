@@ -5,7 +5,7 @@ globalThis.OFERTIX_COLLECTOR_CONFIG = {
   supabaseUrl: "https://pndbombvfrxpyqnraqsy.supabase.co",
   publishableKey: "sb_publishable_JjDXEKtOOiGu10tEab_t-w_8xbwtfWe",
   importFunction: "coupon-extension-import",
-  // Modo de teste: o envio real só ocorre após confirmação explícita no popup. O servidor ainda recusa gravar
-  // enquanto a fonte `ofertachina_mercado_livre` estiver desabilitada.
-  testMode: true,
+  // O envio real só ocorre após confirmação explícita no painel. Cupons e produtos entram em revisão/pendentes;
+  // nada é publicado pela extensão.
+  testMode: false,
 };

@@ -128,7 +128,7 @@
       <h3>Coleta</h3>
       <label class="check"><input type="checkbox" id="auto"><span>Coletar automaticamente ao abrir a lista de cupons (rola a página sozinha)</span></label>
       <div class="row"><button class="btn" id="export">Baixar JSON da captura</button></div>
-      <p class="hint" style="text-align:left">Modo de teste: a fonte está desabilitada no Ofertix, então o envio real não grava nada; use “Validar”.</p>
+      <p class="hint" style="text-align:left">Use “Validar” para conferir sem gravar; “Enviar” grava os cupons em revisão no Ofertix.</p>
     </div>
   </section>
   <button class="fab" id="fab" title="Abrir Ofertix Collector" hidden><span class="logo">${ICON.logo}</span><span class="badge" id="badge" hidden></span></button>

@@ -22,7 +22,7 @@
     if (status === 413) return { ok: false, kind: "too_large", message: "Captura grande demais para um envio (limite de 3 MB)." };
     if (!b) return { ok: false, kind: "invalid_response", message: `Resposta inesperada do servidor (HTTP ${status}).` };
     if (b.skipped === "source_disabled") {
-      return { ok: false, kind: "not_written", message: "Nada foi gravado: a fonte está desabilitada no Ofertix (esperado em modo de teste).", body: b };
+      return { ok: false, kind: "not_written", message: "Nada foi gravado: a fonte de cupons está desabilitada no Ofertix (coupon_sources.enabled).", body: b };
     }
     if (status >= 400 && !("status" in b)) return { ok: false, kind: "http_error", message: b.error || `Erro do servidor (HTTP ${status}).`, body: b };
     if (typeof b.status !== "string" || typeof b.written !== "boolean" || typeof b.dry_run !== "boolean") {

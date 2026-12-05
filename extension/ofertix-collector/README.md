@@ -1,10 +1,11 @@
-# Ofertix Collector — Cupons e Produtos (extensão Chrome, Manifest V3) — v0.3.4
+# Ofertix Collector — Cupons e Produtos (extensão Chrome, Manifest V3) — v0.4.0
 
 Captura os cupons que a **própria página** da Ofertas da China (`https://ofertachina.com.br/cupons`) já carrega e os
 envia ao Ofertix, onde ficam **em revisão** (`pending_review`) — nunca são publicados nem vão para o Telegram.
 
-> **Modo de teste.** A fonte `ofertachina_mercado_livre` está **desabilitada** no Ofertix: o envio real é recusado pelo
-> servidor e nada é gravado. Hoje use **“Validar sem gravar (dry run)”**, que confere tudo e mostra o relatório.
+> **Envio liberado.** A fonte `ofertachina_mercado_livre` está **habilitada** no Ofertix: “Enviar” grava os cupons em
+> revisão. “Validar sem gravar (dry run)” continua disponível para conferir antes. Uso local: carregue a pasta em
+> `chrome://extensions` → Modo do desenvolvedor → Carregar sem compactação (não precisa publicar no Google).
 
 ## O que instalar
 
