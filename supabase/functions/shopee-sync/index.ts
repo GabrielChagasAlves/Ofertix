@@ -7,6 +7,11 @@ const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}") as R
 const SERVICE_KEY = secretKeys.default ?? "";
 const SHOPEE_URL = "https://open-api.affiliate.shopee.com.br/graphql";
 const BATCH_SIZE = 250;
+// Cada execução lê vários lotes seguidos (até o orçamento de tempo): a janela da noite cobre muito mais do feed.
+const MAX_BATCHES_PER_RUN = 12;
+const TIME_BUDGET_MS = 90_000;
+// Produto com avaliação (1 a 5) abaixo disto não é "realmente interessante". Sem avaliação, não é descartado.
+const MIN_ITEM_RATING = 4.3;
 
 const FEEDS_QUERY = `query ListItemFeeds {
   listItemFeeds(feedMode: FULL) {
@@ -237,7 +242,19 @@ Deno.serve(async (request) => {
     const feedId = asText(selectedFeed.datafeedId, 256);
     if (!feedId) throw new Error("SHOPEE_FEED_ID_MISSING");
 
-    const offset = feedId === state.feed_id ? Math.max(0, Number(state.next_offset) || 0) : 0;
+    const runStartedMs = Date.now();
+    let offset = feedId === state.feed_id ? Math.max(0, Number(state.next_offset) || 0) : 0;
+    const firstOffset = offset;
+    const totals: Record<string, number> = {
+      rowsReceived: 0, rowsValid: 0, rowsRejectedByRules: 0, rowsRejectedByRating: 0, ruleMatchesCreated: 0,
+      productsCreated: 0, productsUpdated: 0, listingsUpserted: 0, pricesRefreshed: 0, variationsUpserted: 0,
+      affiliateLinksCreated: 0, affiliateLinkErrors: 0,
+    };
+    let batchesRun = 0;
+    let lastHasMore = false;
+    let lastNextOffset = offset;
+    let lastDetails: RecordValue = {};
+    for (;;) {
     const dataResult = await shopeeRequest(appId, appSecret, DATA_QUERY, {
       datafeedId: feedId,
       offset,
@@ -258,7 +275,8 @@ Deno.serve(async (request) => {
       const explicitDiscount = asNumber(pick(source, ["discount_percentage", "discount_percent", "discountPercent"]));
       const discountPercent = originalPrice !== null && price !== null && originalPrice > price ? Math.round(((originalPrice - price) / originalPrice) * 10_000) / 100 : explicitDiscount;
       const origin = resolveOrigin(source);
-      return { externalId, title, price, originalPrice, discountPercent, source,
+      const rating = asNumber(pick(source, ["item_rating", "itemRating", "rating"]));
+      return { externalId, title, price, originalPrice, discountPercent, source, rating,
         imageUrl: asText(pick(source, ["image_link", "imageLink", "image_url", "imageUrl", "image"]), 2_000),
         productUrl: asText(pick(source, ["item_link", "itemLink", "product_link", "productLink", "original_link", "originalLink", "url"]), 2_000),
         category: asText(pick(source, ["global_category2", "global_category1", "category_name", "categoryName", "category"]), 500),
@@ -319,7 +337,8 @@ Deno.serve(async (request) => {
       termsByCategory.set(term.category_id, terms);
     }
 
-    const eligible = mapped.map((item) => {
+    const wellRated = mapped.filter((item) => item.rating === null || item.rating <= 0 || item.rating > 5 || item.rating >= MIN_ITEM_RATING);
+    const eligible = wellRated.map((item) => {
       const title = normalText(item.title ?? "");
       const matchedRuleIds = (rulesResult.data ?? []).flatMap((rule) => {
         const category = rule.category ? categoriesByName.get(rule.category) : undefined;
@@ -478,15 +497,12 @@ Deno.serve(async (request) => {
     }).eq("singleton", true);
     if (stateUpdateError) throw new Error("SYNC_STATE_UPDATE_FAILED");
 
-    const details = {
-      feedId,
+    const batchDetails = {
       feedName: asText(selectedFeed.datafeedName, 160),
-      offset,
-      nextOffset,
-      hasMore,
       rowsReceived: rows.length,
       rowsValid: productRows.length,
-      rowsRejectedByRules: mapped.length - productRows.length,
+      rowsRejectedByRules: wellRated.length - productRows.length,
+      rowsRejectedByRating: mapped.length - wellRated.length,
       ruleMatchesCreated: ruleMatches.length,
       productsCreated: productRows.filter((item) => !existingById.has(item.external_id as string)).length,
       productsUpdated: productRows.filter((item) => existingById.has(item.external_id as string)).length,
@@ -495,6 +511,24 @@ Deno.serve(async (request) => {
       variationsUpserted: variationRows.length,
       affiliateLinksCreated,
       affiliateLinkErrors,
+    };
+    for (const key of Object.keys(totals)) totals[key] += Number((batchDetails as Record<string, unknown>)[key] ?? 0);
+    lastDetails = { feedName: batchDetails.feedName };
+    lastHasMore = hasMore;
+    lastNextOffset = nextOffset;
+    batchesRun += 1;
+    if (!hasMore || batchesRun >= MAX_BATCHES_PER_RUN || Date.now() - runStartedMs > TIME_BUDGET_MS) break;
+    offset = nextOffset;
+    }
+
+    const details = {
+      feedId,
+      ...lastDetails,
+      offset: firstOffset,
+      nextOffset: lastNextOffset,
+      hasMore: lastHasMore,
+      batches: batchesRun,
+      ...totals,
       internationalAndNationalSupported: true,
     };
     await finish("succeeded", details);

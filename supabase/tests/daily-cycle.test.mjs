@@ -20,13 +20,15 @@ create function cron.unschedule(job_id bigint) returns boolean language sql as $
 
 create table marketplaces (id uuid primary key default gen_random_uuid(), name text);
 create table offer_categories (id uuid primary key default gen_random_uuid(), name text);
-create table offer_rules (id uuid primary key default gen_random_uuid(), category text);
+create table offer_rules (id uuid primary key default gen_random_uuid(), name text, category text, active boolean default true, auto_approve boolean default false, auto_approve_max_price numeric, max_price numeric, min_discount_percent numeric);
 create table products (id uuid primary key default gen_random_uuid(), marketplace_id uuid references marketplaces(id), title text, category text,
-  discount_percent numeric, active boolean default true, availability_status text default 'unknown', commercial_category_id uuid);
+  discount_percent numeric, active boolean default true, availability_status text default 'unknown', commercial_category_id uuid,
+  price numeric, original_price numeric, image_url text, last_seen_at timestamptz);
 create table offers (id uuid primary key default gen_random_uuid(), product_id uuid references products(id) on delete cascade, rule_id uuid,
-  status text default 'draft', approval_status text default 'pending', affiliate_url text, scheduled_at timestamptz);
+  status text default 'draft', approval_status text default 'pending', affiliate_url text, scheduled_at timestamptz,
+  price_snapshot numeric, original_price_snapshot numeric, approved_at timestamptz, approved_by uuid);
 create table channel_publications (id uuid primary key default gen_random_uuid(), offer_id uuid references offers(id) on delete cascade, status text, updated_at timestamptz default now());
-create table affiliate_links (id uuid primary key default gen_random_uuid(), product_id uuid references products(id) on delete cascade);
+create table affiliate_links (id uuid primary key default gen_random_uuid(), product_id uuid references products(id) on delete cascade, affiliate_url text, status text default 'ready');
 create table marketplace_listings (id uuid primary key default gen_random_uuid(), product_id uuid references products(id) on delete cascade);
 create table coupons (id uuid primary key default gen_random_uuid(), coupon_code text, status text default 'pending_review');
 create table coupon_publications (id uuid primary key default gen_random_uuid(), coupon_id uuid references coupons(id) on delete restrict, status text, updated_at timestamptz default now());
@@ -190,9 +192,10 @@ test("rotinas: ligar move a Shopee para a noite, desliga o Mercado Livre contín
   const on = await jobs();
   assert.equal(on["ofertix-mercado-livre-sync"][1], false);
   assert.equal(on["ofertix-mercado-livre-sync-offset"][1], false);
-  assert.deepEqual(on["ofertix-shopee-sync"], ["0 0 * * *", true]);       // 21:00 São Paulo
-  assert.deepEqual(on["ofertix-shopee-sync-offset"], ["30 1 * * *", true]); // 22:30 São Paulo
+  assert.deepEqual(on["ofertix-shopee-sync"], ["*/20 23,0-2 * * *", true]);          // 20:00-23:50 São Paulo, a cada 20 min
+  assert.deepEqual(on["ofertix-shopee-sync-offset"], ["10-59/20 23,0-2 * * *", true]); // intercalada: uma execução a cada 10 min
   assert.deepEqual(on["ofertix-daily-purge"], ["10 3 * * *", true]);        // 00:10 São Paulo
+  assert.deepEqual(on["ofertix-daily-auto-approve"], ["15 * * * *", true]);   // antes da distribuição
   assert.deepEqual(on["ofertix-daily-schedule"], ["20 * * * *", true]);
   assert.deepEqual(on["ofertix-publication-worker"], before["ofertix-publication-worker"]); // o worker não é tocado
   assert.equal((await one(d, "select enabled from daily_cycle_settings")).enabled, true);
@@ -200,4 +203,72 @@ test("rotinas: ligar move a Shopee para a noite, desliga o Mercado Livre contín
   await d.exec("select daily_cycle_apply_cron(false)");
   assert.deepEqual(await jobs(), before);
   assert.deepEqual(await one(d, "select enabled, purge_enabled from daily_cycle_settings"), { enabled: false, purge_enabled: false });
+});
+
+async function seedApproval(d) {
+  const mk = (await one(d, "insert into marketplaces (name) values ('Shopee') returning id")).id;
+  const rule = (await one(d, "insert into offer_rules (name, category, auto_approve, auto_approve_max_price, min_discount_percent) values ('Casa','Casa',true,200,15) returning id")).id;
+  const noAuto = (await one(d, "insert into offer_rules (name, category, auto_approve) values ('Manual','Manual',false) returning id")).id;
+  const add = async (title, { price = 100, original = 200, rule: r = rule, link = true, img = "https://img/x.jpg", avail = "available", aff = "https://aff/" } = {}) => {
+    const p = await one(d, "insert into products (marketplace_id, title, category, price, original_price, image_url, availability_status) values ($1,$2,'Casa',$3,$4,$5,$6) returning id", [mk, title, price, original, img, avail]);
+    if (link) await d.query("insert into affiliate_links (product_id, affiliate_url, status) values ($1,$2,'ready')", [p.id, aff + title]);
+    const o = await one(d, "insert into offers (product_id, rule_id, affiliate_url, status, approval_status, publish_date) values ($1,$2,$3,'draft','pending', daily_cycle_today()) returning id", [p.id, r, aff + title]);
+    return o.id;
+  };
+  return { add, rule, noAuto };
+}
+const stat = async (d) => Object.fromEntries((await q(d, "select p.title, o.approval_status a, o.status s, o.auto_approved aa from offers o join products p on p.id = o.product_id")).map((r) => [r.title, r]));
+
+test("aprovação automática: nasce desligada; ligada, aprova só quem cumpre todos os critérios", { skip: !PGlite }, async () => {
+  const d = await db();
+  const { add, noAuto } = await seedApproval(d);
+  await add("bom-produto-1");                                   // 50% de desconto, tudo certo
+  await add("sem-desconto-real", { price: 100, original: 100 });
+  await add("desconto-pequeno-10", { price: 90, original: 100 }); // abaixo do mínimo
+  await add("caro-demais-produto", { price: 300, original: 900 }); // acima do limite da regra (200)
+  await add("sem-link-de-afiliado", { link: false });
+  await add("sem-imagem-produto", { img: null });
+  await add("indisponivel-produto", { avail: "unavailable" });
+  await add("regra-manual-produto", { rule: noAuto });
+  await add("curto", {});                                        // título com menos de 10 caracteres
+
+  const off = (await one(d, "select auto_approve_daily_offers(null, false) r")).r;
+  assert.equal(off.ok, false); assert.match(off.error, /desligada/);
+  assert.equal((await one(d, "select auto_approve_daily_offers(null, true) r")).r.would_approve, 1);
+
+  await d.exec("update daily_cycle_settings set auto_approve_enabled = true");
+  const r = (await one(d, "select auto_approve_daily_offers(null, false) r")).r;
+  assert.equal(r.approved, 1);
+  const st = await stat(d);
+  assert.deepEqual([st["bom-produto-1"].a, st["bom-produto-1"].s, st["bom-produto-1"].aa], ["approved", "approved", true]);
+  for (const t of Object.keys(st).filter((t) => t !== "bom-produto-1")) assert.deepEqual([st[t].a, st[t].s], ["pending", "draft"], t);
+  assert.equal((await one(d, "select auto_approve_daily_offers(null, false) r")).r.approved, 0); // idempotente
+});
+
+test("aprovação automática: limite por categoria e dia, melhores primeiro, contando as já aprovadas", { skip: !PGlite }, async () => {
+  const d = await db();
+  const { add } = await seedApproval(d);
+  await d.exec("update daily_cycle_settings set auto_approve_enabled = true, daily_limit_per_category = 3");
+  await add("desconto-50-produto", { price: 100, original: 200 });
+  await add("desconto-70-produto", { price: 60, original: 200 });
+  await add("desconto-30-produto", { price: 70, original: 100 });
+  await add("desconto-25-produto", { price: 75, original: 100 });
+  await d.exec("update offers set approval_status = 'approved', status = 'approved' where product_id in (select id from products where title = 'desconto-25-produto')"); // já aprovada (manual)
+  const r = (await one(d, "select auto_approve_daily_offers(null, false) r")).r;
+  assert.equal(r.approved, 2); // limite 3 - 1 já aprovada
+  const st = await stat(d);
+  assert.equal(st["desconto-70-produto"].a, "approved");
+  assert.equal(st["desconto-50-produto"].a, "approved");
+  assert.equal(st["desconto-30-produto"].a, "pending"); // ficou de fora do limite
+});
+
+test("produto achado de novo pela busca vira lote de amanhã (não é apagado com o lote antigo); preço atualizado não mexe", { skip: !PGlite }, async () => {
+  const d = await db();
+  await d.exec("update daily_cycle_settings set enabled = true");
+  const mk = (await one(d, "insert into marketplaces (name) values ('Shopee') returning id")).id;
+  const p = await one(d, "insert into products (marketplace_id, title, publish_date, last_seen_at) values ($1,'A', daily_cycle_today() - 1, now() - interval '1 day') returning id", [mk]);
+  await d.query("update products set price = 10 where id = $1", [p.id]);
+  assert.equal((await one(d, "select (publish_date < daily_cycle_today()) old from products where id = $1", [p.id])).old, true);
+  await d.query("update products set last_seen_at = now() where id = $1", [p.id]);
+  assert.equal((await one(d, "select (publish_date = daily_cycle_next_publish_date()) ok from products where id = $1", [p.id])).ok, true);
 });

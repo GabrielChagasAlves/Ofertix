@@ -43,3 +43,25 @@ sobrevive à limpeza das 00:10 e é publicado ao longo do dia seguinte; o que so
 - **Sem histórico**: o mesmo produto pode ser achado e publicado de novo em dias seguidos (não há registro do que já saiu).
 - **Novos marketplaces**: basta gravar em `products` (o `publish_date` é automático) e rodar a busca na janela da noite.
 - `publication-worker` não foi alterado (usa `status = 'scheduled'` + `scheduled_at`, que ele já respeita).
+
+## Atualização: aprovação automática, busca ampliada e envio da extensão
+
+**Aprovação automática** (`auto_approve_daily_offers`, cron `:15`, só roda com `auto_approve_enabled = true`):
+aprova ofertas do dia com link pronto, imagem, título ≥ 10 caracteres, preço dentro do teto da regra, desconto real
+≥ `max(regra, auto_approve_min_discount)` e no máximo `daily_limit_per_category` por categoria (melhores descontos primeiro).
+Marca `offers.auto_approved = true`. O offer-generator continua criando tudo como pendente; quem aprova é essa rotina.
+Teste a seco: `select * from auto_approve_daily_offers(current_date, true)`.
+
+**Busca ampliada**: o `shopee-sync` agora processa até 12 lotes por execução (orçamento de 90 s) e descarta itens com
+nota < 4,3 (itens sem nota passam). Com o ciclo ligado, os crons da Shopee rodam das 20:00 às 23:50 (São Paulo). A
+descoberta do Mercado Livre (que leva 429/403) é desativada pelo ciclo; o Mercado Livre passa a vir da extensão.
+Ajustes de dados que continuam possíveis: termos em `search_terms` e palavras-chave em `offer_categories`.
+
+**Sem histórico**: como nada é guardado após a limpeza, um produto pode reaparecer em outro dia; o filtro de interesse
+(desconto, teto de preço, top N por categoria) vale a cada dia.
+
+**Função `product-extension-import`** (NÃO publicada): recebe da extensão produtos do ML com link de afiliado
+(`items: [{id,title,price,old_price,url,image,free_shipping,affiliate_url}]`, até 500, `dry_run` opcional), exige JWT e a
+permissão `products.import`, revalida tudo no servidor, grava produto + link `ready` (source `extension`) + anúncio e pede
+a oferta ao offer-generator (pendente). Nunca publica. Na extensão: aba Produtos → "Validar envio" / "Enviar ao Ofertix"
+(com caixa de confirmação). Teste: `npm run test:product-import`.

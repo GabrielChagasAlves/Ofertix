@@ -17,6 +17,9 @@ create table if not exists public.daily_cycle_settings (
   rollover_hour integer not null default 4 check (rollover_hour between 0 and 12), -- antes dessa hora ainda vale "hoje"
   publish_window_start time not null default '08:00',
   publish_window_end time not null default '22:00',
+  auto_approve_enabled boolean not null default false, -- aprovação automática (chave própria, nasce desligada)
+  daily_limit_per_category integer not null default 40 check (daily_limit_per_category between 1 and 500), -- ofertas aprovadas por categoria e por dia
+  auto_approve_min_discount numeric not null default 20 check (auto_approve_min_discount between 0 and 90),
   previous_cron jsonb,                               -- agendas antigas guardadas para poder reverter
   updated_at timestamptz not null default now()
 );
@@ -28,6 +31,7 @@ revoke all on public.daily_cycle_settings from anon, authenticated;
 alter table public.products add column if not exists publish_date date;
 alter table public.offers add column if not exists publish_date date;
 alter table public.coupons add column if not exists publish_date date;
+alter table public.offers add column if not exists auto_approved boolean not null default false;
 create index if not exists products_publish_date_idx on public.products (publish_date) where publish_date is not null;
 create index if not exists offers_publish_date_idx on public.offers (publish_date) where publish_date is not null;
 create index if not exists coupons_publish_date_idx on public.coupons (publish_date) where publish_date is not null;
@@ -65,6 +69,22 @@ drop trigger if exists daily_cycle_publish_date on public.offers;
 create trigger daily_cycle_publish_date before insert on public.offers for each row execute function public.trg_daily_cycle_set_publish_date();
 drop trigger if exists daily_cycle_publish_date on public.coupons;
 create trigger daily_cycle_publish_date before insert on public.coupons for each row execute function public.trg_daily_cycle_set_publish_date();
+
+-- Produto achado de novo pela busca (last_seen_at muda) passa a valer para o próximo lote: sem isso, um produto
+-- encontrado ontem e hoje seria apagado na limpeza da madrugada junto com o lote antigo.
+create or replace function public.trg_daily_cycle_bump_publish_date()
+returns trigger language plpgsql set search_path = public, pg_temp as $$
+declare v_next date;
+begin
+  if new.last_seen_at is distinct from old.last_seen_at and exists (select 1 from public.daily_cycle_settings where id and enabled) then
+    v_next := public.daily_cycle_next_publish_date();
+    if new.publish_date is null or new.publish_date < v_next then new.publish_date := v_next; end if;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists daily_cycle_bump_publish_date on public.products;
+create trigger daily_cycle_bump_publish_date before update on public.products for each row execute function public.trg_daily_cycle_bump_publish_date();
 
 -- 4) Distribuição das publicações ao longo do dia
 --    Só mexe em ofertas APROVADAS do dia, com link de afiliado, de produto ativo e não indisponível.
@@ -225,6 +245,82 @@ begin
 end;
 $$;
 
+-- 5b) Aprovação automática
+--     Só roda com daily_cycle_settings.auto_approve_enabled = true. Aprova ofertas PENDENTES do dia que cumpram TODOS os critérios:
+--       - regra com auto_approve = true, preço até auto_approve_max_price (ou max_price da regra);
+--       - link de afiliado pronto (o mesmo que o publication-worker exige), imagem, título e produto ativo/disponível;
+--       - desconto REAL (preço anterior maior que o atual) e pelo menos o maior entre a regra e auto_approve_min_discount;
+--     e respeita o limite por categoria e por dia (daily_limit_per_category): aprova as melhores (maior desconto, depois menor preço),
+--     contando as que já estão aprovadas. O restante fica pendente e é apagado na limpeza. A trava de duplicados continua valendo.
+create or replace function public.auto_approve_daily_offers(p_date date default null, p_dry_run boolean default true)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  s public.daily_cycle_settings%rowtype;
+  v_date date;
+  v_rec record;
+  v_done integer := 0;
+  v_skipped integer := 0;
+  v_buckets jsonb;
+begin
+  select * into s from public.daily_cycle_settings where id;
+  v_date := coalesce(p_date, public.daily_cycle_today());
+  if not p_dry_run and not s.auto_approve_enabled then
+    return jsonb_build_object('ok', false, 'error', 'Aprovação automática desligada (auto_approve_enabled = false).');
+  end if;
+
+  create temporary table if not exists _daily_approve (offer_id uuid, bucket text, rn bigint) on commit drop;
+  truncate _daily_approve;
+  insert into _daily_approve
+  with base as (
+    select o.id, coalesce(nullif(r.category, ''), c.name, nullif(p.category, ''), '(sem categoria)') as bucket,
+           coalesce(o.price_snapshot, p.price) as price,
+           coalesce(o.original_price_snapshot, p.original_price) as original_price
+    from public.offers o
+    join public.products p on p.id = o.product_id
+    join public.offer_rules r on r.id = o.rule_id and r.active and r.auto_approve
+    left join public.offer_categories c on c.id = p.commercial_category_id
+    where o.publish_date = v_date
+      and o.approval_status = 'pending' and o.status = 'draft'
+      and p.active is not false
+      and coalesce(p.availability_status, 'unknown') <> 'unavailable'
+      and p.image_url is not null and length(coalesce(p.title, '')) >= 10
+      and o.affiliate_url is not null
+      and exists (select 1 from public.affiliate_links a where a.product_id = o.product_id and a.affiliate_url = o.affiliate_url and a.status = 'ready')
+      and coalesce(o.price_snapshot, p.price) > 0
+      and coalesce(o.price_snapshot, p.price) <= coalesce(r.auto_approve_max_price, r.max_price, 1e12)
+      and coalesce(o.original_price_snapshot, p.original_price) > coalesce(o.price_snapshot, p.price)
+      and round((1 - coalesce(o.price_snapshot, p.price) / coalesce(o.original_price_snapshot, p.original_price)) * 100, 2)
+          >= greatest(coalesce(r.min_discount_percent, 0), s.auto_approve_min_discount)
+  ), ranked as (
+    select id, bucket, row_number() over (partition by bucket order by (1 - price / original_price) desc, price asc, id) rn from base
+  )
+  select ranked.id, ranked.bucket, ranked.rn from ranked
+  where ranked.rn <= greatest(0, s.daily_limit_per_category - coalesce((
+      select count(*) from public.offers ao
+      join public.products ap on ap.id = ao.product_id
+      left join public.offer_rules ar on ar.id = ao.rule_id
+      left join public.offer_categories ac on ac.id = ap.commercial_category_id
+      where ao.publish_date = v_date and ao.approval_status = 'approved'
+        and coalesce(nullif(ar.category, ''), ac.name, nullif(ap.category, ''), '(sem categoria)') = ranked.bucket), 0));
+
+  select coalesce(jsonb_object_agg(bucket, cnt), '{}'::jsonb) into v_buckets from (select bucket, count(*) cnt from _daily_approve group by bucket) b;
+  if p_dry_run then
+    return jsonb_build_object('ok', true, 'dry_run', true, 'date', v_date, 'would_approve', (select count(*) from _daily_approve), 'buckets', v_buckets);
+  end if;
+
+  for v_rec in select offer_id from _daily_approve loop
+    begin
+      update public.offers set approval_status = 'approved', status = 'approved', approved_at = now(), approved_by = null, auto_approved = true
+      where id = v_rec.offer_id and approval_status = 'pending';
+      v_done := v_done + 1;
+    exception when check_violation then
+      v_skipped := v_skipped + 1;
+    end;
+  end loop;
+  return jsonb_build_object('ok', true, 'dry_run', false, 'date', v_date, 'approved', v_done, 'skipped_duplicates', v_skipped, 'buckets', v_buckets);
+end;
+$$;
+
 -- 6) Liga/desliga as rotinas do ciclo (reversível). Horários em UTC (São Paulo = UTC-3, sem horário de verão).
 --    Ligar: desativa a varredura contínua do Mercado Livre (a fonte passa a ser a extensão), move os syncs da Shopee
 --    para a noite e agenda a limpeza (00:10) e a distribuição (de hora em hora, :20).
@@ -238,8 +334,9 @@ declare
   v_changes constant jsonb := jsonb_build_object(
     'ofertix-mercado-livre-sync', jsonb_build_object('active', false),
     'ofertix-mercado-livre-sync-offset', jsonb_build_object('active', false),
-    'ofertix-shopee-sync', jsonb_build_object('schedule', '0 0 * * *'),          -- 21:00 São Paulo
-    'ofertix-shopee-sync-offset', jsonb_build_object('schedule', '30 1 * * *'));  -- 22:30 São Paulo
+    -- Shopee: janela da noite, uma execução a cada 10 minutos (20:00 a 23:50 São Paulo = 23:00 a 02:50 UTC)
+    'ofertix-shopee-sync', jsonb_build_object('schedule', '*/20 23,0-2 * * *'),
+    'ofertix-shopee-sync-offset', jsonb_build_object('schedule', '10-59/20 23,0-2 * * *'));
 begin
   if p_enabled then
     select previous_cron into v_prev from public.daily_cycle_settings where id;
@@ -257,6 +354,7 @@ begin
       end if;
     end loop;
     perform cron.schedule('ofertix-daily-purge', '10 3 * * *', $c$select public.purge_daily_cycle(false)$c$);
+    perform cron.schedule('ofertix-daily-auto-approve', '15 * * * *', $c$select public.auto_approve_daily_offers(null, false)$c$);
     perform cron.schedule('ofertix-daily-schedule', '20 * * * *', $c$select public.schedule_daily_publications(null, false)$c$);
     update public.daily_cycle_settings set enabled = true, updated_at = now() where id;
   else
@@ -264,8 +362,8 @@ begin
     for v_job in select jobid, jobname from cron.job where v_prev ? jobname loop
       perform cron.alter_job(v_job.jobid, schedule := v_prev -> v_job.jobname ->> 'schedule', active := (v_prev -> v_job.jobname ->> 'active')::boolean);
     end loop;
-    perform cron.unschedule(jobid) from cron.job where jobname in ('ofertix-daily-purge', 'ofertix-daily-schedule');
-    update public.daily_cycle_settings set enabled = false, purge_enabled = false, previous_cron = null, updated_at = now() where id;
+    perform cron.unschedule(jobid) from cron.job where jobname in ('ofertix-daily-purge', 'ofertix-daily-auto-approve', 'ofertix-daily-schedule');
+    update public.daily_cycle_settings set enabled = false, purge_enabled = false, auto_approve_enabled = false, previous_cron = null, updated_at = now() where id;
   end if;
   return jsonb_build_object('ok', true, 'enabled', p_enabled);
 end;
@@ -275,7 +373,9 @@ $$;
 revoke all on function public.schedule_daily_publications(date, boolean) from public, anon, authenticated;
 revoke all on function public.daily_cycle_purge_targets(boolean) from public, anon, authenticated;
 revoke all on function public.purge_daily_cycle(boolean, boolean, text, integer) from public, anon, authenticated;
+revoke all on function public.auto_approve_daily_offers(date, boolean) from public, anon, authenticated;
 revoke all on function public.daily_cycle_apply_cron(boolean) from public, anon, authenticated;
 grant execute on function public.schedule_daily_publications(date, boolean) to service_role;
 grant execute on function public.purge_daily_cycle(boolean, boolean, text, integer) to service_role;
+grant execute on function public.auto_approve_daily_offers(date, boolean) to service_role;
 grant execute on function public.daily_cycle_apply_cron(boolean) to service_role;

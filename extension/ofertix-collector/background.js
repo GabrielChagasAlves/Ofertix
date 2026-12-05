@@ -56,6 +56,14 @@ const handlers = {
   "collector:login": (m) => auth.signIn(String(m.email || "").trim(), String(m.password || "")),
   "collector:mfa": (m) => auth.verifyMfa(String(m.code || "")),
   "collector:logout": async () => { await auth.signOut(); return { ok: true }; },
+  "collector:products": async (m) => {
+    if (m.mode === "real" && m.confirmed !== true) return { ok: false, kind: "unconfirmed", message: "Confirme o envio antes de enviar." };
+    const st = await auth.getStatus();
+    if (!st.signedIn) return { ok: false, kind: "auth", message: "Entre na sua conta para enviar." };
+    let token;
+    try { token = await auth.getAccessToken(); } catch (e) { return { ok: false, kind: "auth", message: e.message }; }
+    return K.sendProducts({ supabaseUrl: C.supabaseUrl, anonKey: C.publishableKey, accessToken: token, products: m.products, dryRun: m.mode !== "real", fetchImpl: (...a) => fetch(...a) });
+  },
   "collector:run": (m) => run({ mode: m.mode, confirmed: m.confirmed === true, allowPartial: m.allowPartial === true, captures: m.captures }),
 };
 

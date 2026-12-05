@@ -64,7 +64,33 @@
     return interpretResponse(res.status, body, { dryRun: dryRun === true });
   }
 
-  const api = { interpretResponse, sendCouponCaptures };
+  /** Envia produtos do ML (só os que têm link de afiliado) para a função product-extension-import. */
+  async function sendProducts({ supabaseUrl, anonKey, accessToken, products, dryRun, fetchImpl }) {
+    if (!accessToken) return { ok: false, kind: "auth", message: "Sem sessão: o envio foi bloqueado." };
+    const items = (Array.isArray(products) ? products : []).filter((p) => p && p.affiliate_url && p.affiliate_status !== "recusado").slice(0, 500).map((p) => ({
+      id: p.id, title: p.title, price: p.price_value != null ? p.price_value : p.price, old_price: p.old_price_value != null ? p.old_price_value : p.old_price,
+      url: p.url, image: p.image, free_shipping: p.free_shipping === true, affiliate_url: p.affiliate_url,
+    }));
+    if (!items.length) return { ok: false, kind: "empty", message: "Nenhum produto com link de afiliado para enviar." };
+    let res;
+    try {
+      res = await fetchImpl(`${supabaseUrl}/functions/v1/product-extension-import`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: anonKey, Authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({ dry_run: dryRun === true, items }),
+      });
+    } catch (_) { return { ok: false, kind: "network", message: "Não foi possível falar com o Supabase. Verifique a conexão." }; }
+    const b = await res.json().catch(() => null);
+    if (res.status === 401) return { ok: false, kind: "auth", message: "Sessão expirada ou sem acesso." };
+    if (res.status === 403) return { ok: false, kind: "forbidden", message: (b && b.error) || "Sem permissão (products.import)." };
+    if (!res.ok || !b || b.success !== true) return { ok: false, kind: "server", message: (b && b.error) || `Erro ${res.status}.`, rejected: b && b.rejected };
+    const rej = (b.rejected || []).length;
+    return dryRun === true
+      ? { ok: true, kind: "dry", written: false, message: `Validação: ${b.valid} válido(s)${rej ? `, ${rej} recusado(s)` : ""}. Nada foi gravado.`, rejected: b.rejected }
+      : { ok: true, kind: "written", written: true, message: `Enviado: ${b.products_created} novo(s), ${b.products_updated} atualizado(s); ofertas pendentes: ${b.offers_processed}${rej ? `; ${rej} recusado(s)` : ""}.`, rejected: b.rejected, offerErrors: b.offer_errors };
+  }
+
+  const api = { interpretResponse, sendCouponCaptures, sendProducts };
   root.OfertixCollector = Object.assign(root.OfertixCollector || {}, api);
   if (typeof module !== "undefined" && module.exports) module.exports = root.OfertixCollector;
 })(typeof globalThis !== "undefined" ? globalThis : self);

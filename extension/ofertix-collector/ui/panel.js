@@ -102,6 +102,11 @@
           <button class="btn" id="p-csv">Baixar CSV</button>
           <button class="btn" id="p-json">Baixar JSON</button>
         </div>
+        <label class="check"><input type="checkbox" id="p-confirm"><span>Confirmo enviar ao Ofertix os produtos com link de afiliado (viram ofertas pendentes; nada é publicado).</span></label>
+        <div class="row">
+          <button class="btn" id="p-dry">Validar envio</button>
+          <button class="btn" id="p-send">Enviar ao Ofertix</button>
+        </div>
         <p class="result" id="p-result" role="status"></p>
       </div>
     </div>
@@ -320,6 +325,8 @@
     $("p-copy-all").disabled = K.linksFor(state.products, "batch", state.batch).ids.length === 0;
     $("p-apply").disabled = sm.total === 0;
     $("p-csv").disabled = $("p-json").disabled = sm.total === 0;
+    $("p-dry").disabled = state.busy || !state.auth.signedIn || sm.withAffiliate === 0;
+    $("p-send").disabled = state.busy || !state.auth.signedIn || sm.withAffiliate === 0 || !$("p-confirm").checked;
     const m = state.pMsg;
     $("p-result").textContent = m ? m.text : "";
     $("p-result").className = "result" + (m && m.tone ? " " + m.tone : "");
@@ -473,6 +480,18 @@
   $("p-copy-pending").addEventListener("click", () => copyLinks("pending"));
   $("p-copy-all").addEventListener("click", () => copyLinks("batch"));
   $("p-apply").addEventListener("click", applyLinks);
+  async function sendProductsToOfertix(mode) {
+    state.busy = true; setP(mode === "real" ? "Enviando…" : "Validando…", ""); render();
+    try {
+      const r = await send({ type: "collector:products", mode, confirmed: $("p-confirm").checked, products: state.products });
+      setP(r.message, r.ok ? "ok" : "err");
+    } catch (e) { setP(e && e.message ? e.message : "Erro inesperado.", "err"); }
+    if (mode === "real") $("p-confirm").checked = false;
+    state.busy = false; render();
+  }
+  $("p-dry").addEventListener("click", () => sendProductsToOfertix("dry"));
+  $("p-send").addEventListener("click", () => sendProductsToOfertix("real"));
+  $("p-confirm").addEventListener("change", render);
   $("p-csv").addEventListener("click", () => download(`produtos-mercadolivre-${Date.now()}.csv`, "text/csv;charset=utf-8", K.toCsv(state.products)));
   $("p-json").addEventListener("click", () => download(`produtos-mercadolivre-${Date.now()}.json`, "application/json", JSON.stringify(state.products, null, 2)));
   $("auto").addEventListener("change", () => { state.settings.autoCollect = $("auto").checked; saveSettings(); });

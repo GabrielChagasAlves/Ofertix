@@ -122,3 +122,17 @@ test("produto recusado pelo gerador (aviso no lugar do link): os demais casam pe
   assert.equal(K.applyAffiliateLinks(list, `https://meli.la/A\nhttps://meli.la/B\n${warn}\nhttps://meli.la/D`, batch, [2]).ok, false);
   assert.equal(K.applyAffiliateLinks(list, "https://meli.la/A\nhttps://meli.la/B\nhttps://meli.la/D", batch, [9]).ok, false);
 });
+
+test("sendProducts: bloqueia sem sessão, ignora sem afiliado/recusado e envia só o necessário", async () => {
+  await import("../lib/capture-store.js"); await import("../lib/api.js"); const K = globalThis.OfertixCollector;
+  assert.equal((await K.sendProducts({ products: [], accessToken: null })).kind, "auth");
+  let sent;
+  const fetchImpl = async (url, init) => { sent = { url, init }; return { status: 200, ok: true, json: async () => ({ success: true, valid: 1, rejected: [] }) }; };
+  const r = await K.sendProducts({ supabaseUrl: "https://x.supabase.co", anonKey: "k", accessToken: "t", dryRun: true, fetchImpl,
+    products: [{ id: "MLB1234567", title: "Produto bom demais", price: 10, url: "https://a", affiliate_url: "https://meli.la/x" }, { id: "MLB7654321", title: "sem link" }, { id: "MLB1111111", affiliate_url: "https://meli.la/y", affiliate_status: "recusado" }] });
+  assert.equal(r.kind, "dry");
+  const body = JSON.parse(sent.init.body);
+  assert.equal(body.dry_run, true); assert.equal(body.items.length, 1);
+  assert.match(sent.url, /product-extension-import$/);
+  assert.equal((await K.sendProducts({ accessToken: "t", products: [{ id: "MLB1" }], fetchImpl })).kind, "empty");
+});

@@ -3,7 +3,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Access-Control-Allow-Methods":"POST, OPTIONS"};
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json"}});
 const screenKeys=["dashboard","products","origin_classification","integrations","rules","affiliate_links","approval","executions","publications","channels","clicks","settings","users"];
-const actionKeys=["products.origin.update","products.update","offers.approve","offers.reject","coupons.import"];
+const actionKeys=["products.origin.update","products.update","offers.approve","offers.reject","coupons.import","products.import"];
 const APP_URL="https://ofertix-ofertix.vercel.app";
 function aalFromVerifiedJwt(authorization: string): string | null {
   try {
