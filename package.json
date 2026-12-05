@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test:coupons": "node --test supabase/functions/_shared/coupon-import/coupon-import.test.ts",
     "test:extension-ofertachina": "node --test docs/extension-ofertachina/smoke.test.mjs",
-    "test:collector": "node --test extension/ofertix-collector/tests/*.test.mjs"
+    "test:collector": "node --test extension/ofertix-collector/tests/*.test.mjs",
+    "test:daily-cycle": "node --test supabase/tests/daily-cycle.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.116.0",
@@ -20,6 +21,7 @@
     "react-router-dom": "^7.18.3"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
