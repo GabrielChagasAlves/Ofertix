@@ -1,0 +1,10 @@
+services:
+  ofertix-whatsapp-sender:
+    image: node:22-alpine
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./sender.mjs:/app/sender.mjs:ro
+    command: node /app/sender.mjs
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
