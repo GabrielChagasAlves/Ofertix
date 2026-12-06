@@ -77,6 +77,29 @@ function cleanDescription(value: string | null | undefined) {
     .slice(0, 360);
 }
 
+// Link curto do Ofertix que registra o clique (tela Cliques) e redireciona ao link de afiliado.
+// Se algo falhar, publica com o link de afiliado direto para nunca travar a publicação.
+const TRACKING_BASE_URL = (Deno.env.get("OFERTIX_PUBLIC_URL") || "https://ofertix-theta.vercel.app").replace(/\/$/, "");
+
+async function trackedLink(admin: any, offer: Offer, channel: Channel): Promise<string> {
+  const target = offer.affiliate_url as string;
+  if (Deno.env.get("CLICK_TRACKING_DISABLED") === "true") return target;
+  try {
+    const { data, error } = await admin.rpc("ensure_tracked_link", {
+      p_offer_id: offer.id,
+      p_channel: "telegram",
+      p_channel_ref: channel.id,
+      p_channel_name: channel.name,
+      p_target_url: target,
+    });
+    if (error || typeof data !== "string" || !data) throw error ?? new Error("código vazio");
+    return TRACKING_BASE_URL + "/r/" + data;
+  } catch (error) {
+    console.error("telegram-publisher: link rastreável indisponível, usando link direto:", error);
+    return target;
+  }
+}
+
 function buildMessage(offer: Offer, product: Product) {
   const title = cleanTitle(product.title || offer.title || "Oferta");
   const imported = product.origin_type === "imported";
@@ -502,8 +525,11 @@ export default {
           })
           .eq("id", publicationId);
 
+        const publicUrl = await trackedLink(ctx.supabaseAdmin, offer, channel);
+        const offerForMessage = { ...offer, affiliate_url: publicUrl };
+
         const message = buildMessage(
-          offer,
+          offerForMessage,
           product as Product,
         );
 
@@ -520,7 +546,7 @@ export default {
               body: JSON.stringify({
                 chat_id: channel.identifier,
                 photo: (product as Product).image_url,
-                caption: buildPhotoCaption(message, offer.affiliate_url),
+                caption: buildPhotoCaption(message, publicUrl),
               }),
             },
           );
