@@ -1,9 +1,13 @@
 # Remetente do WhatsApp do Ofertix
 
+A rotina é automática: instala uma vez e o contêiner verifica a fila a cada 5 minutos.
+
 1. Copie `.env.example` para `.env` e preencha os campos vazios (porta da Evolution: ajuste se não for 8080).
 2. `docker compose up -d`
-3. `docker compose logs -f` mostra o que seria enviado (SEND=false).
-4. Conferido, mude para `SEND=true` e rode `docker compose up -d` de novo.
+3. Para acompanhar: `docker compose logs -f`
+
+Para voltar sozinho após reiniciar o computador, ative no Docker Desktop a opção de iniciar ao fazer login.
+Para testar sem enviar, use `SEND=false`.
 
 Parar: `docker compose down`.
 
