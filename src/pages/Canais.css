@@ -1,0 +1,36 @@
+.channel-toolbar { display:flex; flex-wrap:wrap; justify-content:space-between; gap:12px; margin-bottom:22px; }
+.channel-tabs { display:flex; flex-wrap:wrap; gap:4px; padding:4px; border:1px solid var(--of-border); border-radius:13px; background:var(--of-panel-soft); }
+.channel-tabs button { display:flex; align-items:center; gap:8px; min-height:34px; padding:0 13px; border:0; border-radius:9px; background:transparent; color:var(--of-muted); font:inherit; font-size:12px; font-weight:700; cursor:pointer; }
+.channel-tabs button.is-selected { background:var(--of-panel-raised); color:var(--of-text); }
+.channel-tabs span { padding:1px 7px; border-radius:99px; background:var(--of-green-soft); color:var(--of-green); font-size:10px; }
+.channel-search { display:flex; align-items:center; gap:8px; flex:0 1 320px; min-height:44px; padding:0 13px; border:1px solid var(--of-border); border-radius:13px; background:var(--of-panel-soft); color:var(--of-muted); }
+.channel-search:focus-within { border-color:var(--of-green); }
+.channel-search input { flex:1; min-width:0; border:0; outline:0; background:transparent; color:var(--of-text); font:inherit; font-size:12px; }
+.platform-telegram { --platform:#4db5f0; } .platform-whatsapp { --platform:#2fd97a; }
+.platform-instagram { --platform:#f0699b; } .platform-facebook { --platform:#6c9cff; } .platform-tiktok { --platform:#54dfe0; }
+.channel-section { margin-bottom:28px; }
+.channel-section-head { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
+.channel-section-head h2 { margin:0; color:var(--of-text); font-size:16px; }
+.channel-section-head small { color:var(--of-muted); font-size:11px; }
+.channel-section-head button { display:flex; align-items:center; gap:5px; margin-left:auto; border:0; background:transparent; color:var(--platform); font:inherit; font-size:12px; font-weight:700; cursor:pointer; }
+.channel-avatar { display:grid; place-items:center; flex:none; width:38px; height:38px; border-radius:12px; color:var(--platform); background:color-mix(in srgb,var(--platform) 13%,transparent); }
+.channel-section-head .channel-avatar { width:32px; height:32px; border-radius:10px; }
+.channel-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr)); gap:14px; }
+.channel-card { display:flex; flex-direction:column; gap:14px; min-width:0; padding:16px; border:1px solid var(--of-border); border-top:2px solid var(--platform); border-radius:16px; background:var(--of-panel); transition:transform .2s ease,border-color .2s ease; }
+.channel-card:hover { transform:translateY(-2px); }
+.channel-card header { display:flex; align-items:center; gap:11px; }
+.channel-card header > div { flex:1; min-width:0; }
+.channel-card h3, .channel-card p { margin:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.channel-card h3 { color:var(--of-text); font-size:14px; }
+.channel-card p { margin-top:3px; color:var(--of-muted); font-size:11px; }
+.channel-status { padding:4px 9px; border-radius:99px; background:var(--of-green-soft); color:var(--of-green); font-size:10px; font-weight:750; }
+.is-paused .channel-status { background:rgba(145,165,187,.13); color:var(--of-muted); }
+.channel-tags { display:flex; flex-wrap:wrap; gap:6px; }
+.channel-tags span { padding:4px 9px; border:1px solid var(--of-border); border-radius:8px; color:#bccbdb; font-size:11px; }
+.channel-card footer { display:flex; gap:7px; padding-top:12px; margin-top:auto; border-top:1px solid var(--of-border); }
+.channel-card footer button { display:flex; align-items:center; justify-content:center; gap:6px; min-height:34px; padding:0 11px; border:1px solid var(--of-border); border-radius:9px; background:var(--of-panel-raised); color:#c6d5e4; font:inherit; font-size:11px; font-weight:700; cursor:pointer; }
+.channel-card footer button:hover { border-color:var(--of-border-strong); color:var(--of-text); }
+.channel-card footer .channel-icon-button { width:34px; padding:0; }
+.channel-card footer .channel-icon-button:nth-last-child(2) { margin-left:auto; }
+.channel-card footer button.is-danger:hover { border-color:#8c3a4a; color:#ff9ca8; }
+@media (max-width:520px) { .channel-search { flex-basis:100%; } }
