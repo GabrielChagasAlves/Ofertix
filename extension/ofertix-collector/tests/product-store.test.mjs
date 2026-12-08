@@ -112,6 +112,10 @@ test("produto recusado pelo gerador (aviso no lugar do link): os demais casam pe
   assert.deepEqual(K.summaryOf(r.products), { total: 4, withAffiliate: 3, rejected: 1, pending: 0 });
   assert.deepEqual(K.linksFor(r.products, "pending").ids, []); // recusado não volta para o lote
   assert.match(K.toCsv(r.products), /;recusado/);
+  assert.match(r.message, /linha 3\b/); assert.deepEqual(r.rejectedLines, [3]);
+  // contagem das linhas do gerador: links e avisos, na ordem, ignorando linhas vazias
+  const s = K.scanGeneratorText(`https://meli.la/A\n\n${warn}\n  https://meli.la/C  \n${warn}\nhttps://meli.la/E\n`);
+  assert.deepEqual(s, { lines: 5, links: ["https://meli.la/A", "https://meli.la/C", "https://meli.la/E"], rejectedLines: [2, 4] });
   // 2) o aviso não veio: informando a linha recusada (3), também aplica
   const m = K.applyAffiliateLinks(list, "https://meli.la/A\nhttps://meli.la/B\nhttps://meli.la/D", batch, [3]);
   assert.equal(m.ok, true); assert.equal(m.products[3].affiliate_url, "https://meli.la/D"); assert.equal(m.products[2].affiliate_status, "recusado");

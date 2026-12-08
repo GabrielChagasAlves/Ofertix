@@ -189,6 +189,25 @@ test("Chromium + extensão no Mercado Livre: coleta produtos, copia os links e a
     await page.locator("#p-result").filter({ hasText: /colados 2 links/ }).waitFor();
     assert.equal(await page.locator("#p-aff").textContent(), "0");
 
+    // 3b) gerador recusou a linha 2: "Copiar todos" do gerador traz só 3 links, mas a caixa do gerador está na página com
+    // o aviso => a extensão conta sozinha a linha recusada, sem o usuário informar
+    await page.evaluate(() => {
+      const ta = document.createElement("textarea");
+      ta.id = "gerador-ml";
+      ta.value = "https://meli.la/AAA\n⚠️ Este produto não cumpre com os requisitos do Programa de Afiliados\nhttps://meli.la/CCC\nhttps://meli.la/DDD";
+      document.body.appendChild(ta);
+    });
+    await page.locator("#p-read").click();
+    await page.locator("#p-result").filter({ hasText: /Li 4 linhas.*3 links.*linha 2/ }).waitFor();
+    assert.equal(await page.locator("#p-rej").inputValue(), "2");
+    await page.locator("#p-rej").fill("");
+    await page.locator("#p-paste").fill("https://meli.la/AAA\nhttps://meli.la/CCC\nhttps://meli.la/DDD");
+    await page.locator("#p-apply").click();
+    await page.locator("#p-result").filter({ hasText: /3 links de afiliado aplicados.*linha 2/ }).waitFor();
+    assert.equal(await page.locator("#p-aff").textContent(), "3");
+    assert.match(await page.locator("#p-list").textContent(), /RECUSADO/);
+    await page.evaluate(() => document.getElementById("gerador-ml").remove());
+
     // 4) quantidade certa => aplicado na ordem do lote
     await page.locator("#p-paste").fill("https://meli.la/AAA\nhttps://meli.la/BBB\nhttps://meli.la/CCC\nhttps://meli.la/DDD");
     await page.locator("#p-apply").click();
@@ -208,7 +227,7 @@ test("Chromium + extensão no Mercado Livre: coleta produtos, copia os links e a
     // 6) a coleta é só leitura: nenhuma requisição saiu da extensão para o Supabase nem para a Ofertas da China
     await page.waitForTimeout(500);
     assert.ok(!requests.some((h) => /supabase|ofertachina/.test(h)), requests.join(","));
-    assert.ok(requests.length - before <= 12);
+    assert.ok(requests.length - before <= 16, String(requests.length - before)); // fotos dos 4 produtos, recarregadas a cada redesenho da lista (inclui o passo 3b)
 
     // a aba Cupons no Mercado Livre, sem captura salva, só mostra o aviso
     await page.locator("#tab-c").click();
