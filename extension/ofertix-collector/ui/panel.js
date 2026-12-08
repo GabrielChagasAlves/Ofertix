@@ -168,7 +168,16 @@
     try { restoreCaptures((await chrome.storage.local.get(CAPTURES_KEY))[CAPTURES_KEY]); } catch (_) { /* vazio */ }
   }
 
-  const send = (m) => chrome.runtime.sendMessage(m);
+  // Sempre devolve um objeto: o service worker pode estar desatualizado/dormindo e responder `undefined`
+  // (era isso que causava "Cannot read properties of undefined (reading 'message')").
+  const STALE = "A extensão não respondeu. Abra chrome://extensions, clique em recarregar (↻) no Ofertix Collector e atualize esta página.";
+  const send = async (m) => {
+    let r;
+    try { r = await chrome.runtime.sendMessage(m); }
+    catch (e) { return { ok: false, kind: "no_response", message: /context invalidated|Receiving end|port closed/i.test(String(e && e.message)) ? STALE : (e && e.message) || STALE }; }
+    if (r === undefined || r === null) return { ok: false, kind: "no_response", message: STALE };
+    return r;
+  };
   async function refreshAuth() {
     try {
       const st = await send({ type: "collector:status" });
@@ -295,7 +304,7 @@
   async function applyLinks() {
     const rejected = $("p-rej").value.split(/[^0-9]+/).filter(Boolean).map(Number);
     const r = K.applyAffiliateLinks(state.products, $("p-paste").value, state.batch, rejected);
-    if (!r.ok) { setP(r.message, "err"); return; }
+    if (!r.ok) { setP((r && r.message) || "Sem resposta.", "err"); return; }
     await saveProducts(r.products);
     $("p-paste").value = ""; $("p-rej").value = "";
     setP(r.message, r.rejected && r.rejected.length ? "warn" : "ok");
@@ -484,7 +493,7 @@
     state.busy = true; setP(mode === "real" ? "Enviando…" : "Validando…", ""); render();
     try {
       const r = await send({ type: "collector:products", mode, confirmed: $("p-confirm").checked, products: state.products });
-      setP(r.message, r.ok ? "ok" : "err");
+      setP((r && r.message) || "Sem resposta do envio.", r && r.ok ? "ok" : "err");
     } catch (e) { setP(e && e.message ? e.message : "Erro inesperado.", "err"); }
     if (mode === "real") $("p-confirm").checked = false;
     state.busy = false; render();

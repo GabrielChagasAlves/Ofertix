@@ -21,6 +21,7 @@ import { Ofertas } from "./pages/Ofertas";
 import { Marketplaces } from "./pages/Marketplaces";
 import { Regras } from "./pages/Regras";
 import { Publicacoes } from "./pages/Publicacoes";
+import { Cupons } from "./pages/Cupons";
 import { WhatsApp } from "./pages/WhatsApp";
 import { Canais } from "./pages/Canais";
 import { Cliques } from "./pages/Cliques";
@@ -335,6 +336,7 @@ function App() {
               <Route path="/aprovacao" element={canScreen(access,"approval")?<Aprovacao />:<Navigate to="/acesso-restrito" replace/>} />
               <Route path="/execucoes" element={canScreen(access,"executions")?<Execucoes />:<Navigate to="/acesso-restrito" replace/>} />
               <Route path="/revisao-disponibilidade" element={(canScreen(access,"products") && canAction(access,"products.update"))?<RevisaoDisponibilidade />:<Navigate to="/acesso-restrito" replace/>} />
+              <Route path="/cupons" element={canScreen(access,"coupons")?<Cupons access={access}/>:<Navigate to="/acesso-restrito" replace/>} />
               <Route path="/publicacoes" element={canScreen(access,"publications")?<Publicacoes />:<Navigate to="/acesso-restrito" replace/>} />
               <Route path="/canais" element={canScreen(access,"channels")?<Canais />:<Navigate to="/acesso-restrito" replace/>} />
               {/* Mantida por compatibilidade. */}

@@ -78,7 +78,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
   const h = message && handlers[message.type];
-  if (!h) return false;
+  if (!h) { if (message && message.type) sendResponse({ ok: false, kind: "unknown", message: "Comando desconhecido na extensão: atualize-a." }); return false; }
   Promise.resolve(h(message)).then(sendResponse, (e) => sendResponse({ ok: false, kind: "error", message: e && e.message ? e.message : "Erro inesperado." }));
   return true; // resposta assíncrona
 });
