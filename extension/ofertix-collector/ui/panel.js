@@ -96,7 +96,8 @@
         <label class="f" style="display:block;margin-top:10px;color:#aeb1c0">Cole aqui os links de afiliado gerados no Mercado Livre (um por linha):
           <textarea class="paste" id="p-paste" placeholder="https://meli.la/..."></textarea>
         </label>
-        <input class="paste" id="p-rej" style="height:auto;padding:7px 9px;margin-top:6px" placeholder="Linhas recusadas pelo gerador (opcional), ex.: 8, 15">
+        <button class="btn" id="p-read" style="width:100%;margin-top:6px" title="Lê a caixa de resultado do gerador nesta página, com os avisos, e conta sozinho as linhas recusadas">Ler resultado do gerador (conta as linhas recusadas)</button>
+        <input class="paste" id="p-rej" style="height:auto;padding:7px 9px;margin-top:6px" placeholder="Linhas recusadas (preenchido sozinho; opcional), ex.: 8, 15">
         <button class="send" id="p-apply">${ICON.send}<span>Aplicar links de afiliado em todos</span></button>
         <div class="row">
           <button class="btn" id="p-csv">Baixar CSV</button>
@@ -301,9 +302,53 @@
       setP(`${sel.urls.length} links copiados (o gerador aceita até ${K.MAX_BATCH} por vez). Cole-os no gerador, clique em Gerar, copie os links curtos e cole o resultado aqui embaixo.${sel.left ? ` Ainda restam ${sel.left} para os próximos lotes.` : ""}`, "ok");
     } else setP("O navegador bloqueou a cópia. Clique de novo ou use “Baixar CSV”.", "err");
   }
+  /**
+   * Texto da caixa de resultado do gerador de links do Mercado Livre, lido direto da página (o botão "Copiar todos" do
+   * gerador copia só os links e deixa de fora os avisos "Este produto não cumpre…", então a posição se perderia).
+   * Escolhe a caixa com mais links meli.la; textarea primeiro, depois blocos de texto comuns.
+   */
+  function generatorText() {
+    const count = (t) => K.scanGeneratorText(t).lines;
+    let best = null, bestN = 0;
+    for (const ta of document.querySelectorAll("textarea, input[type=text]")) {
+      const n = count(ta.value);
+      if (n > bestN && /meli\.la/i.test(ta.value)) { best = ta.value; bestN = n; }
+    }
+    if (best) return best;
+    for (const el of document.querySelectorAll("pre, div, ul, ol, section, p")) {
+      const t = el.innerText || "";
+      if (!/meli\.la/i.test(t) || t.length > 20000) continue;
+      const n = count(t);
+      if (n > bestN || (n === bestN && best !== null && t.length < best.length)) { best = t; bestN = n; }
+    }
+    return best;
+  }
+  const lineList = (arr) => (arr.length ? `linha${arr.length > 1 ? "s" : ""} ${arr.join(", ")}` : "nenhuma");
+  function readGenerator() {
+    const t = generatorText();
+    if (!t) { setP("Não achei o resultado do gerador nesta página. Abra o gerador de links do Mercado Livre, clique em Gerar e tente de novo (ou cole os links aqui).", "warn"); return null; }
+    const s = K.scanGeneratorText(t);
+    $("p-paste").value = t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).join("\n");
+    $("p-rej").value = s.rejectedLines.join(", ");
+    const lote = state.batch.length;
+    const bate = s.lines === lote ? "" : ` Atenção: o último lote copiado tinha ${lote} produtos.`;
+    setP(`Li ${s.lines} linhas do gerador: ${s.links.length} links e ${s.rejectedLines.length} recusado(s) (${lineList(s.rejectedLines)}). Confira e clique em Aplicar.${bate}`, s.lines === lote ? "ok" : "warn");
+    return s;
+  }
   async function applyLinks() {
+    let text = $("p-paste").value;
+    // Colou só os links (via "Copiar todos") e faltam produtos? Se o resultado do gerador estiver nesta página, com os
+    // MESMOS links na mesma ordem, usa-o para saber quais linhas foram recusadas — sem precisar contar.
+    if (!$("p-rej").value.trim()) {
+      const pasted = K.scanGeneratorText(text);
+      if (!text.trim() || (pasted.rejectedLines.length === 0 && pasted.lines < state.batch.length)) {
+        const page = generatorText();
+        const ps = page ? K.scanGeneratorText(page) : null;
+        if (ps && ps.rejectedLines.length && (!text.trim() || ps.links.join("\n") === pasted.links.join("\n"))) text = page;
+      }
+    }
     const rejected = $("p-rej").value.split(/[^0-9]+/).filter(Boolean).map(Number);
-    const r = K.applyAffiliateLinks(state.products, $("p-paste").value, state.batch, rejected);
+    const r = K.applyAffiliateLinks(state.products, text, state.batch, rejected);
     if (!r.ok) { setP((r && r.message) || "Sem resposta.", "err"); return; }
     await saveProducts(r.products);
     $("p-paste").value = ""; $("p-rej").value = "";
@@ -333,6 +378,7 @@
     $("p-copy-pending").disabled = sm.pending === 0;
     $("p-copy-all").disabled = K.linksFor(state.products, "batch", state.batch).ids.length === 0;
     $("p-apply").disabled = sm.total === 0;
+    $("p-read").disabled = sm.total === 0 || !onMl;
     $("p-csv").disabled = $("p-json").disabled = sm.total === 0;
     $("p-dry").disabled = state.busy || !state.auth.signedIn || sm.withAffiliate === 0;
     $("p-send").disabled = state.busy || !state.auth.signedIn || sm.withAffiliate === 0 || !$("p-confirm").checked;
@@ -489,6 +535,7 @@
   $("p-copy-pending").addEventListener("click", () => copyLinks("pending"));
   $("p-copy-all").addEventListener("click", () => copyLinks("batch"));
   $("p-apply").addEventListener("click", applyLinks);
+  $("p-read").addEventListener("click", readGenerator);
   async function sendProductsToOfertix(mode) {
     state.busy = true; setP(mode === "real" ? "Enviando…" : "Validando…", ""); render();
     try {

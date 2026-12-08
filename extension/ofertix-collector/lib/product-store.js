@@ -102,7 +102,25 @@
    *  2) por ordem: a quantidade colada é exatamente a do último lote copiado (links curtos meli.la não trazem o id).
    * Qualquer dúvida (link estranho, repetido, quantidade diferente) => NADA é aplicado.
    */
-  const REJECT_LINE = /requisit|n[aã]o cumpre|indispon[ií]vel|n[aã]o foi poss[ií]vel|n[aã]o p[oô]de|inv[aá]lid|erro/i;
+  const REJECT_LINE = /⚠|requisit|n[aã]o cumpre|indispon[ií]vel|n[aã]o foi poss[ií]vel|n[aã]o p[oô]de|inv[aá]lid|erro/i;
+
+  /**
+   * Conta as linhas do resultado do gerador (uma linha por produto, na ordem colada): cada linha é um link ou um aviso de
+   * recusa. Devolve os links e os NÚMEROS das linhas recusadas (1 = primeira linha), sem precisar contar à mão.
+   */
+  function scanGeneratorText(text) {
+    const links = [];
+    const rejectedLines = [];
+    let lines = 0;
+    for (const line of String(text || "").split(/\r?\n/)) {
+      const t = line.trim();
+      if (!t) continue;
+      const found = parseLinks(t);
+      if (found.length) { lines++; links.push(found[0]); }
+      else if (REJECT_LINE.test(t)) { lines++; rejectedLines.push(lines); }
+    }
+    return { lines, links, rejectedLines };
+  }
 
   function applyAffiliateLinks(products, text, batchIds, rejectedLines) {
     const raw = String(text || "");
@@ -117,20 +135,15 @@
     let pairs;
     let mode;
     let rejected = [];
+    const rejectedLineNos = [];
     if (ids.every((id) => id && known.has(id)) && new Set(ids).size === ids.length) {
       pairs = urls.map((u, i) => [ids[i], u]); mode = "id";
     } else {
       const batch = (batchIds || []).filter((id) => known.has(id));
       if (!batch.length) return { ok: false, applied: 0, products, message: "Copie primeiro os links dos produtos (botão Copiar), gere os links de afiliado e cole-os aqui." };
       // O gerador mantém uma linha por produto: o produto recusado vira um aviso (“não cumpre os requisitos…”) NO MESMO LUGAR.
-      const seq = [];
-      for (const line of raw.split(/\r?\n/)) {
-        const t = line.trim();
-        if (!t) continue;
-        if (/https?:\/\//i.test(t)) seq.push("link");
-        else if (REJECT_LINE.test(t)) seq.push("rejeitado");
-      }
-      const auto = seq.length === batch.length && seq.includes("rejeitado") ? seq.map((s, i) => (s === "rejeitado" ? i + 1 : 0)).filter(Boolean) : [];
+      const scan = scanGeneratorText(raw);
+      const auto = scan.lines === batch.length ? scan.rejectedLines : [];
       const manual = [...new Set((rejectedLines || []).filter((n) => Number.isInteger(n)))].sort((a, b2) => a - b2);
       if (manual.some((n) => n < 1 || n > batch.length)) return { ok: false, applied: 0, products, message: `Linha recusada fora do lote (o lote tem ${batch.length} linhas). Nada foi aplicado.` };
       if (auto.length && manual.length && auto.join() !== manual.join()) return { ok: false, applied: 0, products, message: `As linhas recusadas informadas (${manual.join(", ")}) não batem com os avisos colados (${auto.join(", ")}). Nada foi aplicado.` };
@@ -140,14 +153,14 @@
         return { ok: false, applied: 0, products, message: `Foram colados ${urls.length} links, mas o último lote copiado tinha ${batch.length} produtos${rej.size ? ` (${rej.size} recusado(s))` : ""}. Nada foi aplicado (a ordem não pode ser garantida).${dica}` };
       }
       pairs = []; let k = 0;
-      batch.forEach((id, i) => { if (rej.has(i + 1)) rejected.push(id); else pairs.push([id, urls[k++]]); });
+      batch.forEach((id, i) => { if (rej.has(i + 1)) { rejected.push(id); rejectedLineNos.push(i + 1); } else pairs.push([id, urls[k++]]); });
       mode = "order";
     }
     const map = new Map(pairs);
     const rej = new Set(rejected);
     const next = products.map((p) => (map.has(p.id) ? { ...p, affiliate_url: map.get(p.id), affiliate_status: null } : rej.has(p.id) ? { ...p, affiliate_url: null, affiliate_status: "recusado" } : p));
-    const extra = rejected.length ? ` ${rejected.length} produto(s) recusado(s) pelo programa de afiliados (marcados e fora dos próximos lotes).` : "";
-    return { ok: true, applied: pairs.length, rejected, mode, products: next, message: `${pairs.length} links de afiliado aplicados (${mode === "id" ? "pelo código do produto" : "pela ordem do lote copiado"}).${extra}` };
+    const extra = rejected.length ? ` ${rejected.length} produto(s) recusado(s) pelo programa de afiliados (linha${rejectedLineNos.length > 1 ? "s" : ""} ${rejectedLineNos.join(", ")}), marcados e fora dos próximos lotes.` : "";
+    return { ok: true, applied: pairs.length, rejected, rejectedLines: rejectedLineNos, mode, products: next, message: `${pairs.length} links de afiliado aplicados (${mode === "id" ? "pelo código do produto" : "pela ordem do lote copiado"}).${extra}` };
   }
   const csvCell = (v) => {
     const s = v === null || v === undefined ? "" : String(v);
@@ -159,7 +172,7 @@
     return "﻿" + [head.join(";"), ...rows].join("\r\n");
   }
 
-  const api = { mlId, canonicalUrl, parseLinks, isAffiliateUrl, mergeProducts, summaryOf, linksFor, MAX_BATCH, applyAffiliateLinks, toCsv };
+  const api = { mlId, canonicalUrl, parseLinks, isAffiliateUrl, mergeProducts, summaryOf, linksFor, MAX_BATCH, scanGeneratorText, applyAffiliateLinks, toCsv };
   root.OfertixCollector = Object.assign(root.OfertixCollector || {}, api);
   if (typeof module !== "undefined" && module.exports) module.exports = root.OfertixCollector;
 })(typeof globalThis !== "undefined" ? globalThis : self);

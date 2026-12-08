@@ -81,7 +81,11 @@ aba Cupons só mostra um aviso; na Ofertas da China a aba Produtos só mostra um
    **Produto recusado pelo gerador** (“Este produto não cumpre com os requisitos do Programa de Afiliados”, por exemplo produto
    indisponível): o gerador deixa o aviso no lugar do link. Cole a lista inteira, **com a linha do aviso**: a extensão reconhece a
    posição, aplica os demais links e marca o produto como **RECUSADO** (ele não volta nos próximos lotes e aparece no CSV como `recusado`).
-   Se o aviso não vier na cópia, informe o número da linha no campo “Linhas recusadas” (ex.: `8`). Sem isso, faltando link, nada é aplicado.
+   **Não precisa contar as linhas:** o botão *Copiar todos* do gerador copia só os links e deixa os avisos de fora, então, com o
+   gerador aberto na mesma aba, a extensão lê a caixa de resultado da própria página e descobre sozinha quais linhas foram recusadas
+   — tanto no botão **Ler resultado do gerador** (preenche os links e as “Linhas recusadas” para você conferir) quanto direto no
+   **Aplicar** (quando os links colados são os mesmos da caixa do gerador). A mensagem final informa os números das linhas recusadas.
+   Se o gerador estiver em outra aba, informe o número da linha no campo “Linhas recusadas” (ex.: `8`). Sem isso, faltando link, nada é aplicado.
 6. **Baixar CSV** (separador `;`, abre no Excel, com coluna `link_afiliado`) ou **Baixar JSON**. **Limpar** apaga a lista (pede confirmação se há links de afiliado).
 
 A coleta **só lê a página aberta**: não clica em anúncios, não abre outras páginas e não envia nada para lugar nenhum.
