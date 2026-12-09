@@ -123,10 +123,19 @@ Deno.serve(async (req) => {
     }
   }
 
+  // Vincula os produtos às regras ativas (categoria, preço, desconto). Roda depois do
+  // offer-generator para usar a categoria comercial já resolvida. Sem vínculo, o produto
+  // fica escondido na tela de Produtos.
+  const { data: ruleMatchesCreated, error: ruleMatchError } = await admin.rpc("match_products_to_rules", {
+    p_product_ids: [...idByExternal.values()],
+  });
+
   return json({
     success: true, dry_run: false, received: payload.items.length, valid: items.length, rejected,
     products_created: items.filter((i) => !oldMap.has(i.external_id)).length,
     products_updated: items.filter((i) => oldMap.has(i.external_id)).length,
+    rule_matches_created: ruleMatchError ? 0 : Number(ruleMatchesCreated ?? 0),
+    rule_match_error: ruleMatchError ? ruleMatchError.message : null,
     offers_processed: offersCreated, offer_errors: offerErrors, published: false,
   });
 });
