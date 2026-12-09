@@ -42,7 +42,11 @@ export function Cupons({ access }: { access: AccessData }) {
       supabase.from("coupons").select("id,marketplace,coupon_code,discount_type,discount_value,min_purchase_amount,max_discount_amount,expires_at,activation_url,status,verified_at,last_seen_at").order("discount_value", { ascending: false }).order("expires_at", { ascending: true }).limit(1000),
       supabase.from("coupon_publications").select("coupon_id,status").limit(5000),
     ]);
-    if (c.error) setError(c.error.message); else setCoupons((c.data ?? []) as Coupon[]);
+    if (c.error) setError(c.error.message); else {
+      // Cupons vencidos ou não vistos há mais de 48 h somem (o banco os apaga a cada hora; aqui já saem da tela).
+      const now = Date.now();
+      setCoupons(((c.data ?? []) as Coupon[]).filter((x) => (!x.expires_at || new Date(x.expires_at).getTime() > now) && (!x.last_seen_at || now - new Date(x.last_seen_at).getTime() <= 48 * 3600 * 1000)));
+    }
     if (!p.error) setPubs((p.data ?? []) as Pub[]);
     setLoading(false);
   }, []);
