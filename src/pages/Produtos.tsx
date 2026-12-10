@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { CheckCircle2, ExternalLink, Filter, Link2, Package, Power, RefreshCw, Search, Tags } from "lucide-react";
 import { supabase } from "../lib/supabase";
 import { EmptyState, formatCurrency, formatDate, MarketplaceTag, Metric, PageIntro, StatusPill } from "../components/OperationsUI";
@@ -18,7 +19,10 @@ export function Produtos({ access }: { access: AccessData }) {
   const [categories, setCategories] = useState<Category[]>([]);
   const [matches, setMatches] = useState<Match[]>([]);
   const [linkedProductIds, setLinkedProductIds] = useState<Set<string>>(() => new Set());
-  const [search, setSearch] = useState("");
+  const [searchParams] = useSearchParams();
+  const [search, setSearch] = useState(searchParams.get("q") ?? "");
+  const urlQuery = searchParams.get("q");
+  useEffect(() => { if (urlQuery !== null) setSearch(urlQuery); }, [urlQuery]);
   const [marketplace, setMarketplace] = useState("all");
   const [showHistory, setShowHistory] = useState(false);
   const [loading, setLoading] = useState(true);
