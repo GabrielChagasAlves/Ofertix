@@ -22,6 +22,12 @@ type DuplicateCleanupRun = { id: number; started_at: string; finished_at: string
 
 type CronMeta = { title: string; description: string; group: "Mercado Livre" | "Publicação" | "Shopee" | "Ofertix"; functionName: string; frequency: string; };
 const cronMeta: Record<string, CronMeta> = {
+  "ofertix-coupon-publisher": { title: "Publicar cupons (carrossel)", description: "Envia aos grupos do Telegram um carrossel com cupons aprovados que ainda não foram publicados.", group: "Publicação", functionName: "coupon-telegram-publisher", frequency: "A cada 15 minutos · 08h às 22h" },
+  "ofertix-coupon-auto-approve": { title: "Aprovar cupons automaticamente", description: "Mantém a fila de cupons abastecida, misturando descontos altos e baixos.", group: "Ofertix", functionName: "coupon-auto-approve", frequency: "A cada hora · minuto 40" },
+  "ofertix-stale-purge": { title: "Limpar itens vencidos", description: "Remove cupons vencidos e produtos ou cupons sem aparecer há mais de 48 horas.", group: "Ofertix", functionName: "stale-purge", frequency: "A cada hora · minuto 50" },
+  "ofertix-daily-auto-approve": { title: "Aprovar ofertas do dia", description: "Seleciona as melhores ofertas do ciclo diário respeitando limites por categoria.", group: "Ofertix", functionName: "daily-auto-approve", frequency: "A cada hora · minuto 15" },
+  "ofertix-daily-schedule": { title: "Agendar ofertas do dia", description: "Distribui as ofertas aprovadas ao longo da janela diária de publicação.", group: "Publicação", functionName: "daily-schedule", frequency: "A cada hora · minuto 20" },
+  "ofertix-daily-purge": { title: "Limpeza diária", description: "Encerra o ciclo do dia anterior e remove itens sem estoque.", group: "Ofertix", functionName: "daily-purge", frequency: "Diário · 03h10" },
   "ofertix-duplicate-cleanup-every-5-minutes": {
     title: "Limpeza de produtos duplicados",
     description: "A cada cinco minutos identifica grupos duplicados e mantém somente o produto de menor preço.",
