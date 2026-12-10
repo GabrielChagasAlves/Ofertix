@@ -556,3 +556,12 @@
 .executions-page .cron-accordion-head,
 .executions-page .cron-accordion-content{width:100%;min-width:0;box-sizing:border-box}
 .executions-page .cron-accordion-content{display:block}
+
+/* Animações de entrada */
+@keyframes exec-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+.execution-health-card, .execution-chart-card { animation: exec-rise .4s ease-out both; }
+.execution-health-card:nth-child(2) { animation-delay: .05s; }
+.execution-health-card:nth-child(3) { animation-delay: .1s; }
+.execution-health-card:nth-child(4) { animation-delay: .15s; }
+.execution-bar-column i, .execution-health-track i { transition: width .6s ease, height .6s ease; }
+@media (prefers-reduced-motion: reduce) { .execution-health-card, .execution-chart-card { animation: none; } }

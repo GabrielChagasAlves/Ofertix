@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CheckCircle2, ExternalLink, Filter, Link2, Package, Power, RefreshCw, Search, Tags } from "lucide-react";
+import { Send, CheckCircle2, ExternalLink, Filter, Link2, Package, Power, RefreshCw, Search, Tags } from "lucide-react";
 import { supabase } from "../lib/supabase";
 import { EmptyState, formatCurrency, formatDate, MarketplaceTag, Metric, PageIntro, StatusPill } from "../components/OperationsUI";
 import { ProdutosDuplicados } from "./ProdutosDuplicados";
@@ -28,6 +28,8 @@ export function Produtos({ access }: { access: AccessData }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [showDuplicates, setShowDuplicates] = useState(false);
+  const [pubStatus, setPubStatus] = useState("all");
+  const [published, setPublished] = useState<Map<string, { count: number; last: string; channels: string[] }>>(() => new Map());
 
   const load = useCallback(async () => {
     setLoading(true); setError("");
@@ -84,6 +86,25 @@ export function Produtos({ access }: { access: AccessData }) {
         })(),
       ]);
 
+      const pubMap = new Map<string, { count: number; last: string; channels: string[] }>();
+      for (let from = 0; ; from += pageSize) {
+        const { data: pubs } = await supabase.from("channel_publications")
+          .select("published_at,channels(name),offers!inner(product_id)")
+          .eq("status", "published").order("published_at", { ascending: false }).range(from, from + pageSize - 1);
+        (pubs ?? []).forEach((row) => {
+          const r = row as unknown as { published_at: string | null; channels: { name: string } | { name: string }[] | null; offers: { product_id: string } | { product_id: string }[] | null };
+          const offer = Array.isArray(r.offers) ? r.offers[0] : r.offers;
+          const channel = Array.isArray(r.channels) ? r.channels[0] : r.channels;
+          if (!offer?.product_id) return;
+          const cur = pubMap.get(offer.product_id) ?? { count: 0, last: "", channels: [] };
+          cur.count += 1;
+          if (r.published_at && r.published_at > cur.last) cur.last = r.published_at;
+          if (channel?.name && !cur.channels.includes(channel.name)) cur.channels.push(channel.name);
+          pubMap.set(offer.product_id, cur);
+        });
+        if (!pubs || pubs.length < pageSize) break;
+      }
+      setPublished(pubMap);
       setProducts(allProducts);
       setMarketplaces(marketplaceResult.data ?? []);
       setRules(rulesResult.data ?? []);
@@ -115,9 +136,9 @@ export function Produtos({ access }: { access: AccessData }) {
     return products.filter((product) => {
       const qualified = (matchesByProduct.get(product.id)?.length ?? 0) > 0;
       const searchable = [product.title, product.brand, product.category].filter(Boolean).join(" ").toLowerCase();
-      return (showHistory || !["rejected", "manual_review"].includes(product.affiliate_generation_status || "")) && (showHistory || qualified) && (marketplace === "all" || product.marketplace_id === marketplace) && (!term || searchable.includes(term));
+      return (showHistory || !["rejected", "manual_review"].includes(product.affiliate_generation_status || "")) && (showHistory || qualified) && (marketplace === "all" || product.marketplace_id === marketplace) && (pubStatus === "all" || (pubStatus === "published") === published.has(product.id)) && (!term || searchable.includes(term));
     });
-  }, [products, marketplace, matchesByProduct, search, showHistory]);
+  }, [products, marketplace, matchesByProduct, search, showHistory, pubStatus, published]);
 
   // Os indicadores acompanham o marketplace selecionado e usam a mesma
   // fonte de links da Central de Afiliados (products + affiliate_links).
@@ -156,13 +177,15 @@ export function Produtos({ access }: { access: AccessData }) {
       <div className="ops-toolbar">
         <label className="ops-search"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar produto, marca ou categoria" /></label>
         <label className="ops-select"><Filter size={15} /><select value={marketplace} onChange={(event) => setMarketplace(event.target.value)}><option value="all">Todos os marketplaces</option>{marketplaces.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className="ops-select"><Send size={15} /><select value={pubStatus} onChange={(event) => setPubStatus(event.target.value)}><option value="all">Todos os status</option><option value="published">Já publicados</option><option value="waiting">Aguardando publicação</option></select></label>
         <label className="ops-check"><input type="checkbox" checked={showHistory} onChange={(event) => setShowHistory(event.target.checked)} /> Mostrar importações antigas sem regra</label>
       </div>
       {loading ? <div className="ops-empty"><p>Carregando catálogo…</p></div> : visible.length === 0 ? <EmptyState title="Nenhum produto para exibir" detail={showHistory ? "Ajuste os filtros para ver os itens importados." : "Os próximos ciclos incluirão somente produtos que atendam às regras."} /> :
-        <div className="ops-product-grid">{visible.map((product) => {
+        <div className="ops-product-grid">{visible.map((product, index) => {
+          const pub = published.get(product.id);
           const source = marketplaceById.get(product.marketplace_id);
           const productRules = (matchesByProduct.get(product.id) ?? []).map((match) => rulesById.get(match.rule_id)?.name).filter(Boolean);
-          return <article className="ops-product-card" key={product.id}>
+          return <article className={"ops-product-card ops-fade-in" + (pub ? " is-published" : "")} key={product.id} style={{ animationDelay: Math.min(index, 20) * 25 + "ms" }}>
             <div className="ops-product-image">
               <Package size={25} className="ops-product-image-fallback" />
               {product.image_url && <img src={product.image_url} alt={product.title} loading="lazy" onError={(event) => event.currentTarget.remove()} />}
@@ -171,6 +194,7 @@ export function Produtos({ access }: { access: AccessData }) {
               <div className="ops-product-meta"><MarketplaceTag name={source?.name ?? "Marketplace"} slug={source?.slug} />{product.origin_type==="national"?<StatusPill tone="success">Nacional</StatusPill>:product.origin_type==="imported"?<StatusPill tone="warning">Importado</StatusPill>:<StatusPill>Origem não identificada</StatusPill>}{product.discount_percent != null && <StatusPill tone="success">{product.discount_percent}% OFF</StatusPill>}</div>
               <h2>{product.title}</h2>
               <p>{[product.brand || product.category || "Sem marca informada",categoriesById.get(product.commercial_category_id||"")?.name||"Sem categoria comercial",product.commercial_category_source==="manual"?"Categoria manual":null].filter(Boolean).join(" · ")}</p>
+              {pub ? <div className="ops-published-badge" title={pub.channels.join(", ")}><Send size={12} /> Publicado{pub.count > 1 ? " ×" + pub.count : ""} · {formatDate(pub.last)}{pub.channels.length ? " · " + pub.channels.slice(0, 2).join(", ") + (pub.channels.length > 2 ? " +" + (pub.channels.length - 2) : "") : ""}</div> : <div className="ops-waiting-badge">Aguardando publicação</div>}
               <div className="ops-rules">{productRules.length ? productRules.map((rule) => <span key={rule}>{rule}</span>) : <span>Importação anterior sem regra</span>}</div>
             </div>
             <div className="ops-product-footer">
