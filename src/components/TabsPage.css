@@ -1,0 +1,8 @@
+.tabs-page { display: flex; flex-direction: column; }
+.tabs-bar { display: flex; gap: 4px; padding: 4px; margin: 0 0 8px; width: fit-content; max-width: 100%; overflow-x: auto; background: #111826; border: 1px solid #1f2a3d; border-radius: 12px; }
+.tabs-bar button { border: 0; background: transparent; color: #8fa0b8; padding: 8px 14px; border-radius: 9px; font-size: 13px; white-space: nowrap; transition: background .2s, color .2s; }
+.tabs-bar button:hover { color: #e8edf5; }
+.tabs-bar button.on { background: linear-gradient(135deg, #1d4ed8, #06b6d4); color: #fff; box-shadow: 0 0 16px #06b6d444; }
+.tabs-panel { animation: tabs-in .28s ease both; }
+@keyframes tabs-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .tabs-panel { animation: none; } }

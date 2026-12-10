@@ -2,11 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { BrowserRouter, Routes, Route, Link } from "react-router-dom";
 import {
-  Bell,
   ChevronDown,
   Menu,
-  Search,
-  X,
   UserRound,
 } from "lucide-react";
 
@@ -26,7 +23,6 @@ import { WhatsApp } from "./pages/WhatsApp";
 import { Canais } from "./pages/Canais";
 import { Cliques } from "./pages/Cliques";
 import { Configuracoes } from "./pages/Configuracoes";
-import { LinksAfiliado } from "./pages/LinksAfiliado";
 import { Execucoes } from "./pages/Execucoes";
 import { Aprovacao } from "./pages/Aprovacao";
 import { ClassificacaoOrigem } from "./pages/ClassificacaoOrigem";
@@ -34,15 +30,17 @@ import { ClassificacaoCategorias } from "./pages/ClassificacaoCategorias";
 import { Usuarios } from "./pages/Usuarios";
 import { RevisaoDisponibilidade } from "./pages/RevisaoDisponibilidade";
 import { Perfil } from "./pages/Perfil";
-import { defaultAccess, canScreen, canAction, type AccessData } from "./lib/access";
+import { TabsPage } from "./components/TabsPage";
+import { GlobalSearch } from "./components/GlobalSearch";
+import { NotificationsMenu } from "./components/NotificationsMenu";
+import { brand } from "./lib/brand";
+import { legacyRedirects, sections } from "./lib/nav";
+import { defaultAccess, canScreen, type AccessData } from "./lib/access";
 import { Navigate } from "react-router-dom";
 
 function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
-  const [showNotifications, setShowNotifications] = useState(false);
-  const [notifications, setNotifications] = useState<Array<{id:string;title:string;message:string|null;run_id:string|null;created_at:string;read_at:string|null}>>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
   const [systemAlert, setSystemAlert] = useState<{ id: string; title: string; message: string | null } | null>(null);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showMobileNav, setShowMobileNav] = useState(false);
@@ -95,35 +93,14 @@ function App() {
     return () => { active = false; };
   }, [session]);
 
-  useEffect(() => {
-    if (!session || !showNotifications) return;
-    let active = true;
-    const loadNotifications = async () => {
-      const { data } = await supabase.from("user_notifications")
-        .select("id,title,message,run_id,created_at,read_at")
-        .order("created_at", { ascending: false }).limit(15);
-      if (!active) return;
-      const rows = (data ?? []) as Array<{id:string;title:string;message:string|null;run_id:string|null;created_at:string;read_at:string|null}>;
-      setNotifications(rows);
-      setUnreadCount(rows.filter(item => !item.read_at).length);
-    };
-    void loadNotifications();
-    return () => { active = false; };
-  }, [session, showNotifications]);
 
   useEffect(() => {
-    if (!session) { setUnreadCount(0); return; }
+    if (!session) return;
     let active = true;
-    const loadUnread = async () => {
-      const [{ count }, { data: latestSystemAlert }] = await Promise.all([
-        supabase.from("user_notifications").select("id", { count: "exact", head: true }).is("read_at", null),
-        supabase.from("user_notifications").select("id,title,message").eq("notification_type", "system").is("read_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle(),
-      ]);
-      if (!active) return;
-      setUnreadCount(count ?? 0);
-      if (latestSystemAlert) setSystemAlert({ id: latestSystemAlert.id, title: latestSystemAlert.title, message: latestSystemAlert.message });
-    };
-    void loadUnread();
+    void (async () => {
+      const { data: latest } = await supabase.from("user_notifications").select("id,title,message").eq("notification_type", "system").is("read_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (active && latest) setSystemAlert({ id: latest.id, title: latest.title, message: latest.message });
+    })();
     return () => { active = false; };
   }, [session]);
 
@@ -134,7 +111,6 @@ function App() {
         const notification = payload.new as { notification_type?: string; title?: string; message?: string | null };
         if (notification.notification_type === "system") {
           setSystemAlert({ id: String((payload.new as { id?: string }).id || ""), title: notification.title || "Alerta de integração", message: notification.message || "Uma integração precisa de atenção." });
-          setUnreadCount((count) => count + 1);
         }
       }).subscribe();
     return () => { void supabase.removeChannel(channel); };
@@ -144,7 +120,7 @@ function App() {
     return (
       <div className="app-loading">
         <div className="loading-spinner" />
-        <p>Carregando Ofertix...</p>
+        <p>Carregando {brand.name}...</p>
       </div>
     );
   }
@@ -196,8 +172,8 @@ function App() {
                 <h2 id="system-alert-title">{systemAlert.title}</h2>
                 <p>{systemAlert.message}</p>
                 <div className="system-alert-actions">
-                  <a href="/marketplaces">Ver integrações</a>
-                  <button type="button" onClick={async () => { if (!systemAlert.id) { setSystemAlert(null); return; } const { error } = await supabase.from("user_notifications").update({ read_at: new Date().toISOString() }).eq("user_id", session.user.id).eq("notification_type", "system").eq("title", systemAlert.title).is("read_at", null); if (error) { console.error("Não foi possível marcar o alerta como lido:", error); return; } setSystemAlert(null); const { count } = await supabase.from("user_notifications").select("id", { count: "exact", head: true }).is("read_at", null); setUnreadCount(count ?? 0); }}>Entendi</button>
+                  <a href="/automacao?tab=integracoes">Ver integrações</a>
+                  <button type="button" onClick={async () => { if (!systemAlert.id) { setSystemAlert(null); return; } const { error } = await supabase.from("user_notifications").update({ read_at: new Date().toISOString() }).eq("user_id", session.user.id).eq("notification_type", "system").eq("title", systemAlert.title).is("read_at", null); if (error) { console.error("Não foi possível marcar o alerta como lido:", error); return; } setSystemAlert(null);  }}>Entendi</button>
                 </div>
               </section>
             </div>
@@ -212,52 +188,10 @@ function App() {
             >
               <Menu size={21} />
             </button>
-            <label className="app-global-search">
-              <Search size={18} aria-hidden="true" />
-              <input
-                type="search"
-                placeholder="Buscar produtos (nome, marca, categoria...)"
-                aria-label="Buscar no Ofertix"
-              />
-              <kbd>⌘ K</kbd>
-            </label>
+            <GlobalSearch />
 
             <div className="app-topbar-actions">
-              <div className="app-popover-anchor">
-                <button
-                  type="button"
-                  className={`app-icon-button ${showNotifications ? "is-open" : ""}`}
-                  aria-label="Notificações"
-                  aria-expanded={showNotifications}
-                  onClick={() => {
-                    setShowNotifications((open) => !open);
-                    setShowUserMenu(false);
-                  }}
-                >
-                  <Bell size={20} />
-                  {unreadCount > 0 && <span className="app-notification-dot" aria-label={unreadCount + " não lidas"} /> }
-                </button>
-
-                {showNotifications && (
-                  <div className="app-popover app-notification-popover">
-                    <div className="app-popover-heading">
-                      <strong>Notificações</strong>
-                      <button
-                        type="button"
-                        aria-label="Fechar notificações"
-                        onClick={() => setShowNotifications(false)}
-                      >
-                        <X size={16} />
-                      </button>
-                    </div>
-                    {notifications.length === 0 ? <div className="app-popover-empty">
-                      <span className="app-popover-empty-icon"><Bell size={20} /></span>
-                      <strong>Nenhuma notificação</strong>
-                      <p>Os alertas das automações aparecerão aqui.</p>
-                    </div> : <div className="app-notification-list">{notifications.map(item => <a key={item.id} className={"app-notification-item " + (!item.read_at ? "is-unread" : "")} href="/revisao-disponibilidade" onClick={() => { void supabase.from("user_notifications").update({read_at:new Date().toISOString()}).eq("id",item.id); }}><strong>{item.title}</strong><p>{item.message}</p><small>{new Date(item.created_at).toLocaleString("pt-BR")}</small></a>)}<a className="app-notification-all" href="/revisao-disponibilidade">Abrir relatório de revisão</a></div>}
-                  </div>
-                )}
-              </div>
+              <NotificationsMenu userId={session.user.id} />
 
               <div className="app-popover-anchor">
                 <button
@@ -266,7 +200,6 @@ function App() {
                   aria-expanded={showUserMenu}
                   onClick={() => {
                     setShowUserMenu((open) => !open);
-                    setShowNotifications(false);
                   }}
                 >
                   {avatarUrl ? (
@@ -321,28 +254,17 @@ function App() {
           <div className="app-page-content">
             <Routes>
               <Route path="/perfil" element={<Perfil />} />
-              <Route path="/" element={canScreen(access,"dashboard")?<Dashboard/>:<Navigate to={canScreen(access,"origin_classification")?"/classificacao-origem":"/acesso-restrito"} replace/>} />
-              <Route path="/produtos" element={canScreen(access,"products")?<Produtos access={access}/>:<Navigate to="/acesso-restrito" replace/>} />
-              <Route path="/classificacao-origem" element={canScreen(access,"origin_classification")?<ClassificacaoOrigem access={access}/>:<Navigate to="/acesso-restrito" replace/>} />
-              <Route path="/classificacao-categorias" element={canScreen(access,"products")?<ClassificacaoCategorias/>:<Navigate to="/acesso-restrito" replace/>} />
-              <Route path="/usuarios" element={canScreen(access,"users")?<Usuarios/>:<Navigate to="/acesso-restrito" replace/>} />
-              <Route path="/acesso-restrito" element={<div className="page ops-page"><h1>Acesso não autorizado</h1><p>Seu usuário não possui permissão para acessar esta área. Solicite acesso ao administrador.</p></div>} />
-              {/* Mantida por compatibilidade. Não aparece no menu principal. */}
-              <Route path="/ofertas" element={canScreen(access,"approval")?<Ofertas />:<Navigate to="/acesso-restrito" replace/>} />
-              {/* A página de marketplaces é apresentada como Integrações no menu. */}
-              <Route path="/marketplaces" element={canScreen(access,"integrations")?<Marketplaces />:<Navigate to="/acesso-restrito" replace/>} />
-              <Route path="/regras" element={canScreen(access,"rules")?<Regras />:<Navigate to="/acesso-restrito" replace/>} />
-              <Route path="/links-afiliado" element={canScreen(access,"affiliate_links")?<LinksAfiliado />:<Navigate to="/acesso-restrito" replace/>} />
-              <Route path="/aprovacao" element={canScreen(access,"approval")?<Aprovacao />:<Navigate to="/acesso-restrito" replace/>} />
-              <Route path="/execucoes" element={canScreen(access,"executions")?<Execucoes />:<Navigate to="/acesso-restrito" replace/>} />
-              <Route path="/revisao-disponibilidade" element={(canScreen(access,"products") && canAction(access,"products.update"))?<RevisaoDisponibilidade />:<Navigate to="/acesso-restrito" replace/>} />
+              <Route path="/" element={canScreen(access,"dashboard")?<Dashboard/>:<Navigate to={canScreen(access,"origin_classification")?"/produtos?tab=origem":"/acesso-restrito"} replace/>} />
+              <Route path="/produtos" element={<TabsPage section={sections[1]} access={access} panels={{ produtos: <Produtos access={access}/>, categorias: <ClassificacaoCategorias/>, origem: <ClassificacaoOrigem access={access}/>, disponibilidade: <RevisaoDisponibilidade/> }} />} />
+              <Route path="/ofertas" element={<TabsPage section={sections[2]} access={access} panels={{ aprovacao: <Aprovacao/>, todas: <Ofertas/> }} />} />
               <Route path="/cupons" element={canScreen(access,"coupons")?<Cupons access={access}/>:<Navigate to="/acesso-restrito" replace/>} />
-              <Route path="/publicacoes" element={canScreen(access,"publications")?<Publicacoes />:<Navigate to="/acesso-restrito" replace/>} />
-              <Route path="/canais" element={canScreen(access,"channels")?<Canais />:<Navigate to="/acesso-restrito" replace/>} />
-              {/* Mantida por compatibilidade. */}
-              <Route path="/whatsapp" element={canScreen(access,"channels")?<WhatsApp />:<Navigate to="/acesso-restrito" replace/>} />
-              <Route path="/cliques" element={canScreen(access,"clicks")?<Cliques />:<Navigate to="/acesso-restrito" replace/>} />
-              <Route path="/configuracoes" element={canScreen(access,"settings")?<Configuracoes />:<Navigate to="/acesso-restrito" replace/>} />
+              <Route path="/publicacoes" element={<TabsPage section={sections[4]} access={access} panels={{ fila: <Publicacoes/>, cliques: <Cliques/> }} />} />
+              <Route path="/canais" element={<TabsPage section={sections[5]} access={access} panels={{ canais: <Canais/>, whatsapp: <WhatsApp/> }} />} />
+              <Route path="/automacao" element={<TabsPage section={sections[6]} access={access} panels={{ execucoes: <Execucoes/>, regras: <Regras/>, integracoes: <Marketplaces/> }} />} />
+              <Route path="/usuarios" element={canScreen(access,"users")?<Usuarios/>:<Navigate to="/acesso-restrito" replace/>} />
+              <Route path="/configuracoes" element={canScreen(access,"settings")?<Configuracoes/>:<Navigate to="/acesso-restrito" replace/>} />
+              <Route path="/acesso-restrito" element={<div className="page ops-page"><h1>Acesso não autorizado</h1><p>Seu usuário não possui permissão para acessar esta área. Solicite acesso ao administrador.</p></div>} />
+              {Object.entries(legacyRedirects).map(([from, to]) => <Route key={from} path={from} element={<Navigate to={to} replace/>} />)}
             </Routes>
           </div>
         </main>
