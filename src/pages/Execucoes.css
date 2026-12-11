@@ -617,3 +617,38 @@
 }
 @media (max-width: 560px) { .executions-page .executions-toolbar { grid-template-columns: 1fr; } .rt-icon { display: none; } .rt-head { grid-template-columns: minmax(0,1fr); } }
 @media (prefers-reduced-motion: reduce) { .rt-card, .rt-card .cron-accordion-content { animation: none; } .rt-card:hover { transform: none; } }
+
+/* ===== Saúde das automações — tema escuro ===== */
+.execution-analytics { gap: 16px; margin-bottom: 30px; }
+.execution-analytics-heading h2 { color: var(--of-text, #edf4fc); }
+.execution-analytics-heading p { color: var(--of-muted, #91a2b8); }
+.execution-period-tag { color: var(--of-green, #20d477); border-color: rgba(32,212,119,.35); background: var(--of-green-soft, rgba(32,212,119,.1)); border-radius: 999px; padding: 6px 12px; }
+.execution-health-grid { gap: 14px; }
+.execution-health-card, .execution-chart-card { border: 1px solid var(--of-border, rgba(132,157,190,.16)); border-radius: 16px; background: var(--of-surface, #101a29); box-shadow: none; transition: border-color .2s, transform .2s; }
+.execution-health-card { position: relative; overflow: hidden; padding: 18px; }
+.execution-health-card::after { content: ""; position: absolute; right: -24px; top: -24px; width: 80px; height: 80px; border-radius: 50%; background: radial-gradient(circle, rgba(32,212,119,.16), transparent 70%); }
+.execution-health-card:hover, .execution-chart-card:hover { border-color: rgba(32,212,119,.32); }
+.execution-health-card:nth-child(4)::after { background: radial-gradient(circle, rgba(255,122,136,.18), transparent 70%); }
+.execution-health-card > span { color: var(--of-muted, #91a2b8); font-size: 12px; font-weight: 600; }
+.execution-health-card > strong { color: var(--of-text, #edf4fc); font-size: 30px; }
+.execution-health-card > small { color: var(--of-subtle, #7d8fa6); font-size: 11px; }
+.execution-health-track { background: rgba(132,157,190,.16); height: 6px; }
+.execution-health-track i { background: linear-gradient(90deg, #12bd68, #20d477); box-shadow: 0 0 10px rgba(32,212,119,.5); }
+.execution-chart-card { padding: 20px; }
+.execution-chart-title h3 { color: var(--of-text, #edf4fc); font-size: 15px; }
+.execution-chart-title p, .execution-chart-title > span, .execution-bar-column small { color: var(--of-subtle, #7d8fa6); font-size: 11px; }
+.execution-bar-chart { height: 170px; }
+.execution-bar-stack { background: rgba(132,157,190,.1); width: min(100%, 26px); }
+.execution-bar-stack .success { background: linear-gradient(180deg, #34d399, #12bd68); }
+.execution-bar-stack .failed { background: #ff5d6e; }
+.execution-bar-stack .other { background: #f5b83d; }
+.execution-chart-legend { border-top-color: var(--of-border, rgba(132,157,190,.14)); }
+.execution-chart-legend span, .execution-outcome-legend span { color: var(--of-muted, #91a2b8); font-size: 12px; }
+.execution-chart-legend i.success, .execution-outcome-legend i.success { background: #34d399; }
+.execution-chart-legend i.failed, .execution-outcome-legend i.failed { background: #ff5d6e; }
+.execution-chart-legend i.other, .execution-chart-legend i.warning, .execution-outcome-legend i.warning { background: #f5b83d; }
+.execution-donut { width: 150px; height: 150px; }
+.execution-donut::before { background: var(--of-surface, #101a29); inset: 14px; }
+.execution-donut strong { color: var(--of-text, #edf4fc); font-size: 28px; }
+.execution-donut small { color: var(--of-muted, #91a2b8); }
+.execution-outcome-legend b { color: var(--of-text, #edf4fc); font-size: 13px; }
