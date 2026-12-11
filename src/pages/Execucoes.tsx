@@ -253,6 +253,25 @@ export function Execucoes() {
   return <div className="page ops-page executions-page">
     <PageIntro eyebrow="AUTOMAÇÕES" title="Execuções e histórico" description="Acompanhe cada rotina, os itens processados e o motivo individual de cada falha." actions={<button className="ops-button ops-button-secondary" onClick={() => void load()} disabled={loading}><RefreshCw size={16} /> Atualizar</button>} />
     {error && <div className="ops-alert">{error}</div>}
+    <section className="execution-analytics">
+      <div className="execution-analytics-heading"><div><span className="cron-eyebrow">VISÃO OPERACIONAL</span><h2>Saúde das automações</h2><p>Volume, estabilidade e duração das rotinas no período selecionado.</p></div><span className="execution-period-tag">{period === "24h" ? "Últimas 24 horas" : period === "7d" ? "Últimos 7 dias" : period === "30d" ? "Últimos 30 dias" : "Histórico carregado"}</span></div>
+      <div className="execution-health-grid">
+        <article className="execution-health-card"><span>Taxa de sucesso</span><strong>{loading ? "…" : successRate + "%"}</strong><div className="execution-health-track"><i style={{ width: successRate + "%" }} /></div><small>{succeeded} execuções concluídas sem falhas</small></article>
+        <article className="execution-health-card"><span>Duração média</span><strong>{loading ? "…" : duration(averageDuration)}</strong><small>Baseado em {durations.length} execuções com duração registrada</small></article>
+        <article className="execution-health-card"><span>Agendamentos ativos</span><strong>{loadingCrons ? "…" : activeCrons + " / " + crons.length}</strong><small>{crons.length - activeCrons} pausados ou inativos</small></article>
+        <article className="execution-health-card"><span>Rotinas com falha</span><strong>{loading ? "…" : failures}</strong><small>Execuções com status de falha no período</small></article>
+      </div>
+      <div className="execution-charts-grid">
+        <article className="execution-chart-card"><div className="execution-chart-title"><div><h3>Volume de execuções</h3><p>Distribuição por intervalo</p></div><span>{runs.length} registros</span></div>
+          <div className="execution-bar-chart" role="img" aria-label="Gráfico de volume de execuções por intervalo">{chartBuckets.map((bucket, index) => <div className="execution-bar-column" key={index}><div className="execution-bar-stack"><i className="success" style={{ height: (bucket.success / chartMax * 100) + "%" }} /><i className="failed" style={{ height: (bucket.errors / chartMax * 100) + "%" }} /><i className="other" style={{ height: (Math.max(0, bucket.total - bucket.success - bucket.errors) / chartMax * 100) + "%" }} /></div><small>{bucket.label}</small></div>)}</div>
+          <div className="execution-chart-legend"><span><i className="success"/>Concluídas</span><span><i className="failed"/>Falhas</span><span><i className="other"/>Em andamento/ressalvas</span></div>
+        </article>
+        <article className="execution-chart-card"><div className="execution-chart-title"><div><h3>Resultado das execuções</h3><p>Composição do período</p></div></div>
+          <div className="execution-outcome"><div className="execution-donut" style={{ background: "conic-gradient(#34d399 0 " + (runs.length ? succeeded / runs.length * 100 : 0) + "%, #ff5d6e " + (runs.length ? succeeded / runs.length * 100 : 0) + "% " + (runs.length ? (succeeded + failures) / runs.length * 100 : 0) + "%, #f5b83d " + (runs.length ? (succeeded + failures) / runs.length * 100 : 0) + "% 100%)" }}><div><strong>{runs.length}</strong><small>execuções</small></div></div>
+            <div className="execution-outcome-legend"><span><i className="success"/><b>{succeeded}</b>Concluídas</span><span><i className="failed"/><b>{failures}</b>Falhas</span><span><i className="warning"/><b>{warnings}</b>Ressalvas/em andamento</span></div></div>
+        </article>
+      </div>
+    </section>
     <section className="cron-console">
       <div className="cron-console-heading">
         <div><span className="cron-eyebrow">CENTRAL DE AUTOMAÇÕES</span><h2>Rotinas agendadas</h2><p>Entenda o que cada processo faz e execute apenas o que precisa.</p></div>
@@ -320,25 +339,6 @@ export function Execucoes() {
       <Metric icon={<CheckCircle2 size={19} />} value={loading ? "…" : succeeded} label="Concluídas" detail="Sem falhas registradas" />
       <Metric icon={<AlertTriangle size={19} />} value={loading ? "…" : warnings + failures} label="Com ocorrências" detail={failures + " falhas · " + warnings + " parciais"} />
       <Metric icon={<Package size={19} />} value={loading ? "…" : created + updated} label="Produtos tratados" detail={created + " integrados · " + updated + " atualizados"} />
-    </section>
-    <section className="execution-analytics">
-      <div className="execution-analytics-heading"><div><span className="cron-eyebrow">VISÃO OPERACIONAL</span><h2>Saúde das automações</h2><p>Volume, estabilidade e duração das rotinas no período selecionado.</p></div><span className="execution-period-tag">{period === "24h" ? "Últimas 24 horas" : period === "7d" ? "Últimos 7 dias" : period === "30d" ? "Últimos 30 dias" : "Histórico carregado"}</span></div>
-      <div className="execution-health-grid">
-        <article className="execution-health-card"><span>Taxa de sucesso</span><strong>{loading ? "…" : successRate + "%"}</strong><div className="execution-health-track"><i style={{ width: successRate + "%" }} /></div><small>{succeeded} execuções concluídas sem falhas</small></article>
-        <article className="execution-health-card"><span>Duração média</span><strong>{loading ? "…" : duration(averageDuration)}</strong><small>Baseado em {durations.length} execuções com duração registrada</small></article>
-        <article className="execution-health-card"><span>Agendamentos ativos</span><strong>{loadingCrons ? "…" : activeCrons + " / " + crons.length}</strong><small>{crons.length - activeCrons} pausados ou inativos</small></article>
-        <article className="execution-health-card"><span>Rotinas com falha</span><strong>{loading ? "…" : failures}</strong><small>Execuções com status de falha no período</small></article>
-      </div>
-      <div className="execution-charts-grid">
-        <article className="execution-chart-card"><div className="execution-chart-title"><div><h3>Volume de execuções</h3><p>Distribuição por intervalo</p></div><span>{runs.length} registros</span></div>
-          <div className="execution-bar-chart" role="img" aria-label="Gráfico de volume de execuções por intervalo">{chartBuckets.map((bucket, index) => <div className="execution-bar-column" key={index}><div className="execution-bar-stack"><i className="success" style={{ height: (bucket.success / chartMax * 100) + "%" }} /><i className="failed" style={{ height: (bucket.errors / chartMax * 100) + "%" }} /><i className="other" style={{ height: (Math.max(0, bucket.total - bucket.success - bucket.errors) / chartMax * 100) + "%" }} /></div><small>{bucket.label}</small></div>)}</div>
-          <div className="execution-chart-legend"><span><i className="success"/>Concluídas</span><span><i className="failed"/>Falhas</span><span><i className="other"/>Em andamento/ressalvas</span></div>
-        </article>
-        <article className="execution-chart-card"><div className="execution-chart-title"><div><h3>Resultado das execuções</h3><p>Composição do período</p></div></div>
-          <div className="execution-outcome"><div className="execution-donut" style={{ background: "conic-gradient(#16a34a 0 " + (runs.length ? succeeded / runs.length * 100 : 0) + "%, #dc2626 " + (runs.length ? succeeded / runs.length * 100 : 0) + "% " + (runs.length ? (succeeded + failures) / runs.length * 100 : 0) + "%, #d97706 " + (runs.length ? (succeeded + failures) / runs.length * 100 : 0) + "% 100%)" }}><div><strong>{runs.length}</strong><small>execuções</small></div></div>
-            <div className="execution-outcome-legend"><span><i className="success"/><b>{succeeded}</b>Concluídas</span><span><i className="failed"/><b>{failures}</b>Falhas</span><span><i className="warning"/><b>{warnings}</b>Ressalvas/em andamento</span></div></div>
-        </article>
-      </div>
     </section>
       </div>;
 }
