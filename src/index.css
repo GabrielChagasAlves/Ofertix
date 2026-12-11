@@ -7474,3 +7474,6 @@ button, input, select, textarea { color-scheme: dark; }
 .auth-mfa-code { width:100%; min-height:44px; padding:0 12px; border:1px solid var(--of-border-strong, #34506b); border-radius:10px; color:inherit; background:transparent; font-size:18px; letter-spacing:.3em; text-align:center; }
 .app-user-popover { right:0; }
 @media (max-width:700px) { .form-grid { grid-template-columns:1fr; } }
+.user-permission-bulk { display:flex; gap:8px; margin:0 0 8px; }
+.user-permission-bulk button { padding:3px 10px; border:1px solid var(--of-border-strong, #34506b); border-radius:999px; color:var(--of-muted, #91a2b8); background:transparent; font-size:11px; cursor:pointer; }
+.user-permission-bulk button:hover { color:var(--of-text, #edf4fc); border-color:var(--of-green, #20d477); }
