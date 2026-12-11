@@ -273,7 +273,7 @@ export function Execucoes() {
             if (!groupCrons.length) return null;
             return <section className="cron-group" key={group}>
               <div className="cron-group-heading"><div><h3>{group}</h3><span>{groupCrons.length} {groupCrons.length === 1 ? "rotina" : "rotinas"}</span></div></div>
-              <div className="cron-list">{groupCrons.map((cron) => {
+              <div className="rt-list">{groupCrons.map((cron) => {
                 const info = cronInfo(cron.jobname);
                 const isCleanup = cron.jobname === "ofertix-duplicate-cleanup-every-5-minutes";
                 const isExpanded = !!expandedCrons[String(cron.jobid)];
@@ -285,18 +285,22 @@ export function Execucoes() {
                   .filter((run) => statusFilter === "all" || (statusFilter === "success" ? run.status === "succeeded" : statusFilter === "danger" ? run.status !== "succeeded" : false));
                 const latestRun = isCleanup ? cleanupRuns[0] : routineRuns[0];
                 const latestStatus = isCleanup ? (latestRun ? { label: (latestRun as DuplicateCleanupRun).status === "succeeded" ? "Concluída" : "Falhou", tone: (latestRun as DuplicateCleanupRun).status === "succeeded" ? "success" : "danger" } : null) : (latestRun ? displayStatus(latestRun as Run) : null);
-                return <article className={"cron-row cron-accordion " + (!cron.active ? "is-paused" : "") + (isExpanded ? " is-expanded" : "")} key={cron.jobid}>
-                  <div className="cron-accordion-head">
-                    <button className="cron-accordion-toggle" type="button" onClick={() => setExpandedCrons((old) => ({ ...old, [String(cron.jobid)]: !old[String(cron.jobid)] }))} aria-expanded={isExpanded}>
-                      <span className="cron-accordion-chevron">{isExpanded ? <ChevronUp size={18}/> : <ChevronDown size={18}/>}</span>
-                      <span className="cron-row-main"><span className="cron-row-title"><strong>{info.title}</strong><StatusPill tone={cron.active ? "success" : "neutral"}>{cron.active ? "Ativo" : "Pausado"}</StatusPill></span></span>
+                const toggle = () => setExpandedCrons((old) => ({ ...old, [String(cron.jobid)]: !old[String(cron.jobid)] }));
+                return <article className={"rt-card " + (!cron.active ? "is-paused" : "") + (isExpanded ? " is-expanded" : "")} key={cron.jobid}>
+                  <div className="rt-head">
+                    <span className={"rt-icon" + (cron.active ? " on" : "")} aria-hidden="true"><Activity size={18}/></span>
+                    <button className="rt-main" type="button" onClick={toggle} aria-expanded={isExpanded}>
+                      <span className="rt-title"><strong>{info.title}</strong><StatusPill tone={cron.active ? "success" : "neutral"}>{cron.active ? "Ativo" : "Pausado"}</StatusPill></span>
+                      <span className="rt-desc">{info.description}</span>
+                      <span className="rt-meta"><span><Clock3 size={13}/>{cronSchedule(cron.jobname)}</span>{latestRun && <span>Última: {formatDate(latestRun.started_at)} · <b className={"rt-" + latestStatus?.tone}>{latestStatus?.label}</b></span>}</span>
                     </button>
+                    <div className="rt-actions">
+                      <button className="rt-run" type="button" onClick={() => void runCron(cron)} disabled={runningCron !== null}>{runningCron === cron.jobid ? <RefreshCw size={14} className="spin"/> : <Play size={14}/>} {runningCron === cron.jobid ? "Executando…" : "Executar"}</button>
+                      <button className="rt-toggle" type="button" onClick={toggle} aria-label={isExpanded ? "Recolher histórico" : "Ver histórico"}>{isExpanded ? <ChevronUp size={18}/> : <ChevronDown size={18}/>}</button>
+                    </div>
                   </div>
                   {isExpanded && <div className="cron-accordion-content">
-                    <div className="cron-accordion-expanded-tools">
-                      <div><p className="cron-row-description">{info.description}</p><span className="cron-row-meta"><span><Clock3 size={13}/>{cronSchedule(cron.jobname)}</span><code>{cron.schedule}</code>{latestRun && <span className="cron-last-run">Última: {formatDate(latestRun.started_at)} · <b className={latestStatus?.tone}>{latestStatus?.label}</b></span>}</span></div>
-                      <button className="cron-run-compact" type="button" onClick={() => void runCron(cron)} disabled={runningCron !== null}>{runningCron === cron.jobid ? <RefreshCw size={14} className="spin"/> : <Play size={14}/>} {runningCron === cron.jobid ? "Executando…" : "Executar"}</button>
-                    </div>
+                    <p className="rt-code">Agendamento técnico: <code>{cron.schedule}</code></p>
                     <div className="cron-history-heading"><div><h4>Histórico de execuções</h4><p>{isCleanup ? "Dados reais do pg_cron · ciclos a cada 5 minutos" : "Movimentações registradas para esta rotina"}</p></div><span>{isCleanup ? cleanupRuns.length : routineRuns.length} registros</span></div>
                     {isCleanup ? (duplicateCleanupError ? <div className="ops-alert">{duplicateCleanupError}</div> : loadingDuplicateCleanup ? <div className="ops-empty"><p>Carregando histórico…</p></div> : cleanupRuns.length === 0 ? <EmptyState title="Nenhuma execução neste período" detail="Ajuste os filtros ou aguarde o próximo ciclo."/> :
                       <div className="cron-history-table-wrap"><table><thead><tr><th>Data e hora</th><th>Status</th><th>Removidos</th><th>Preservados</th><th>Duração</th></tr></thead><tbody>{cleanupRuns.slice(0,100).map((run) => <tr key={run.id}><td>{formatDate(run.started_at)}</td><td><StatusPill tone={run.status === "succeeded" ? "success" : "danger"}>{run.status === "succeeded" ? "Concluída" : "Falhou"}</StatusPill></td><td className="cron-history-number">{run.deleted_count ?? 0}</td><td>{run.kept_count ?? 0}</td><td>{duration(run.finished_at ? new Date(run.finished_at).getTime() - new Date(run.started_at).getTime() : null)}</td></tr>)}</tbody></table></div>
