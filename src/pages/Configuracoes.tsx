@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, ChevronRight, Circle, Clock3, ExternalLink, Palette, Radio, RefreshCw, Rocket, Save, Store, Ticket, Wand2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronRight, Circle, Clock3, ExternalLink, Palette, Radio, RefreshCw, Rocket, Save, Store, Trash2, Upload, Ticket, Wand2 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { applyStoredBrand, brandDefaults, useBrand } from "../lib/brand";
@@ -57,6 +57,7 @@ export function Configuracoes() {
   const [savedBrand, setSavedBrand] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   const load = useCallback(async () => {
@@ -90,6 +91,18 @@ export function Configuracoes() {
     const { error } = await supabase.rpc("save_ops_settings", { p_values: payload });
     setSaving(false);
     if (error) flash(false, error.message); else { flash(true, "Configurações salvas."); void load(); }
+  };
+  const uploadLogo = async (file: File) => {
+    const ext: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/svg+xml": "svg" };
+    if (!ext[file.type]) { flash(false, "Formato não suportado. Use PNG, JPG, WebP ou SVG."); return; }
+    if (file.size > 1024 * 1024) { flash(false, "O arquivo passa de 1 MB."); return; }
+    setUploading(true);
+    const path = "logo-" + Date.now() + "." + ext[file.type];
+    const { error } = await supabase.storage.from("brand").upload(path, file, { contentType: file.type, cacheControl: "31536000" });
+    setUploading(false);
+    if (error) { flash(false, "Não foi possível enviar: " + error.message); return; }
+    setBrandForm((cur) => ({ ...cur, logo_url: supabase.storage.from("brand").getPublicUrl(path).data.publicUrl }));
+    flash(true, "Logo enviada. Salve para aplicar.");
   };
   const saveBrand = async () => {
     setSaving(true);
@@ -146,7 +159,12 @@ export function Configuracoes() {
             <div className="cf-form">
               <Field label="Nome do sistema" hint="Até 40 caracteres."><input value={brandForm.name} maxLength={40} placeholder={brandDefaults.name} onChange={(e) => setBrandForm({ ...brandForm, name: e.target.value })} /></Field>
               <Field label="Slogan" hint="Aparece abaixo do nome no menu."><input value={brandForm.tagline} maxLength={60} placeholder={brandDefaults.tagline} onChange={(e) => setBrandForm({ ...brandForm, tagline: e.target.value })} /></Field>
-              <Field label="Logo (link)" hint="Link https de uma imagem quadrada (PNG/SVG)."><input value={brandForm.logo_url} placeholder="https://…/logo.png" onChange={(e) => setBrandForm({ ...brandForm, logo_url: e.target.value })} /></Field>
+              <Field label="Logo" hint="PNG, JPG, WebP ou SVG, até 1 MB. De preferência quadrada."><div className="cf-logo">
+                <span className="cf-logo-thumb">{brandForm.logo_url ? <img src={brandForm.logo_url} alt="" /> : <Upload size={18} />}</span>
+                <div className="cf-logo-actions">
+                  <label className={"ops-button ops-button-secondary" + (uploading ? " is-disabled" : "")}><Upload size={15} /> {uploading ? "Enviando…" : brandForm.logo_url ? "Trocar arquivo" : "Escolher arquivo"}<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden disabled={uploading} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void uploadLogo(f); }} /></label>
+                  {brandForm.logo_url && <button type="button" className="cf-logo-remove" onClick={() => setBrandForm({ ...brandForm, logo_url: "" })}><Trash2 size={14} /> Remover</button>}
+                </div></div></Field>
               <Field label="Cor de destaque" hint="Usada nos botões principais."><div className="cf-color"><input type="color" value={accentPreview} onChange={(e) => setBrandForm({ ...brandForm, accent: e.target.value })} /><input value={brandForm.accent} placeholder="#20D477" maxLength={7} onChange={(e) => setBrandForm({ ...brandForm, accent: e.target.value })} />{brandForm.accent && <button type="button" onClick={() => setBrandForm({ ...brandForm, accent: "" })}>Padrão</button>}</div></Field>
             </div>
             <aside className="cf-preview" aria-label="Pré-visualização">
