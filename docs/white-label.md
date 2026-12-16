@@ -13,3 +13,7 @@ Cada cliente tem o próprio deploy e o próprio banco. Nada é compartilhado ent
 4. **Segredos das funções** (Supabase → Edge Functions → Secrets): tokens do Telegram, marketplaces e o segredo dos crons.
 5. **Primeiro acesso:** crie o usuário admin pelo Supabase Auth e ative o MFA (o perfil admin exige MFA).
 6. Ajuste regras, canais e ritmo em **Configurações**.
+
+## Marca editável pelo painel
+
+Nome, slogan, logo e cor de destaque também podem ser alterados em **Configurações → Marca**. Os valores ficam na tabela `app_settings` e sobrepõem as variáveis `VITE_APP_*`, sem precisar de novo deploy.
