@@ -33,12 +33,13 @@ import { Perfil } from "./pages/Perfil";
 import { TabsPage } from "./components/TabsPage";
 import { GlobalSearch } from "./components/GlobalSearch";
 import { NotificationsMenu } from "./components/NotificationsMenu";
-import { brand } from "./lib/brand";
+import { applyStoredBrand, useBrand } from "./lib/brand";
 import { legacyRedirects, sections } from "./lib/nav";
 import { defaultAccess, canScreen, type AccessData } from "./lib/access";
 import { Navigate } from "react-router-dom";
 
 function App() {
+  const brand = useBrand();
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const [systemAlert, setSystemAlert] = useState<{ id: string; title: string; message: string | null } | null>(null);
@@ -94,6 +95,10 @@ function App() {
   }, [session]);
 
 
+  useEffect(() => {
+    if (!session) return;
+    void supabase.rpc("get_app_settings").then(({ data }) => { if (data) applyStoredBrand(data as Record<string, string | null>); });
+  }, [session]);
   useEffect(() => {
     if (!session) return;
     let active = true;

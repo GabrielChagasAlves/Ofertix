@@ -2,7 +2,7 @@ import { Boxes, ChevronRight, ClipboardCheck, Gauge, Globe2, LogOut, Megaphone, 
 import { NavLink, useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabase";
 import { canScreen, type AccessData } from "../lib/access";
-import { brand } from "../lib/brand";
+import { useBrand } from "../lib/brand";
 import { sectionVisible, sections } from "../lib/nav";
 
 const icons: Record<string, LucideIcon> = { Gauge, Boxes, ClipboardCheck, Ticket, Megaphone, Globe2, PlayCircle };
@@ -10,6 +10,7 @@ type SidebarProps = { isOpen?: boolean; onNavigate?: () => void; access: AccessD
 const cls = ({ isActive }: { isActive: boolean }) => (isActive ? "nav-item active" : "nav-item");
 
 export function Sidebar({ isOpen = false, onNavigate, access }: SidebarProps) {
+  const brand = useBrand();
   const navigate = useNavigate();
   const logout = async () => { await supabase.auth.signOut(); navigate("/"); };
   const Item = ({ to, label, Icon, end }: { to: string; label: string; Icon: LucideIcon; end?: boolean }) =>
