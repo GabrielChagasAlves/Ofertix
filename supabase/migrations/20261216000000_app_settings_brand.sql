@@ -26,7 +26,7 @@ begin
   if v_tag is not null and char_length(v_tag) > 60 then raise exception 'Slogan muito longo (máx. 60)'; end if;
   if v_accent is not null and v_accent !~* '^#[0-9a-f]{6}$' then raise exception 'Cor inválida (use #RRGGBB)'; end if;
   if v_logo is not null and v_logo !~* '^(https://|/)[^\s]+$' then raise exception 'Logo deve ser um link https ou caminho local'; end if;
-  update public.app_settings set name = v_name, tagline = v_tag, logo_url = v_logo, accent = v_accent, updated_at = now();
+  update public.app_settings set name = v_name, tagline = v_tag, logo_url = v_logo, accent = v_accent, updated_at = now() where id;
 end $$;
 
 revoke all on function public.get_app_settings() from public, anon;

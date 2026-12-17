@@ -20,7 +20,8 @@ begin
       enabled = coalesce((c->>'enabled')::boolean, enabled),
       daily_limit_per_channel = greatest(1, least(100, coalesce((c->>'daily_limit_per_channel')::int, daily_limit_per_channel))),
       min_interval_minutes = greatest(15, least(1440, coalesce((c->>'min_interval_minutes')::int, min_interval_minutes))),
-      updated_at = now();
+      updated_at = now()
+    where true;
   end if;
   if a is not null then
     update public.coupon_auto_approve_settings set
@@ -30,7 +31,8 @@ begin
       share_mid = greatest(0, least(1, coalesce((a->>'share_mid')::numeric, share_mid))),
       min_hours_left = greatest(0, least(168, coalesce((a->>'min_hours_left')::int, min_hours_left))),
       min_pct = greatest(0, least(90, coalesce((a->>'min_pct')::numeric, min_pct))),
-      updated_at = now();
+      updated_at = now()
+    where true;
   end if;
   if d is not null then
     update public.daily_cycle_settings set
@@ -38,7 +40,8 @@ begin
       auto_approve_min_discount = greatest(0, least(90, coalesce((d->>'auto_approve_min_discount')::numeric, auto_approve_min_discount))),
       publish_window_start = coalesce((d->>'publish_window_start')::time, publish_window_start),
       publish_window_end = coalesce((d->>'publish_window_end')::time, publish_window_end),
-      updated_at = now();
+      updated_at = now()
+    where true;
   end if;
 end $$;
 
