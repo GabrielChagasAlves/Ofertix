@@ -6,8 +6,10 @@ import {
   Mail,
 } from "lucide-react";
 import { supabase } from "../lib/supabase";
+import { useBrand } from "../lib/brand";
 
 export function Login() {
+  const brand = useBrand();
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -56,16 +58,16 @@ export function Login() {
     <div className="auth-page">
       <div className="auth-card">
         <div className="auth-brand">
-          <div className="ofertix-brand-mark auth-brand-mark"><img src="/ofertix-mark.svg" alt="" /></div>
+          <div className="ofertix-brand-mark auth-brand-mark"><img src={brand.logo} alt="" /></div>
           <div>
-            <strong>Ofertix</strong>
-            <span>Automação de ofertas</span>
+            <strong>{brand.name}</strong>
+            <span>{brand.tagline}</span>
           </div>
         </div>
 
         <div className="auth-header">
           <h1>Acesso restrito</h1>
-          <p>Entre com as credenciais da sua conta autorizada no Ofertix.</p>
+          <p>Entre com as credenciais da sua conta autorizada no {brand.name}.</p>
         </div>
 
         <form className="auth-form" onSubmit={handleSubmit}>

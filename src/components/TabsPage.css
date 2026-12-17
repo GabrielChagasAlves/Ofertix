@@ -3,7 +3,7 @@
 .tabs-bar::-webkit-scrollbar { display: none; }
 .tabs-bar button { border: 0; background: transparent; color: var(--of-muted, #91a2b8); padding: 8px 16px; border-radius: 10px; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background .2s, color .2s, box-shadow .2s; }
 .tabs-bar button:hover { color: var(--of-text, #edf4fc); background: rgba(132,157,190,.08); }
-.tabs-bar button.on { background: var(--of-green-soft, rgba(32,212,119,.12)); color: var(--of-green, #20d477); box-shadow: inset 0 0 0 1px rgba(32,212,119,.35); }
+.tabs-bar button.on { background: var(--of-green-soft, rgba(var(--of-accent-rgb,32,212,119),.12)); color: var(--of-green); box-shadow: inset 0 0 0 1px rgba(var(--of-accent-rgb,32,212,119),.35); }
 .tabs-panel { animation: tabs-in .28s ease both; }
 @keyframes tabs-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .tabs-panel { animation: none; } }
