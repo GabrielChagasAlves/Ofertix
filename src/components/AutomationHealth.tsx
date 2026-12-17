@@ -64,7 +64,7 @@ export function AutomationHealth(p: Props) {
       <div className="ht-gauge-card">
         <svg viewBox="0 0 140 140" className="ht-gauge" role="img" aria-label={`Taxa de sucesso ${p.successRate}%`}>
           <defs>
-            <linearGradient id="ht-g-ok" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#20d477" /><stop offset="1" stopColor="#22d3ee" /></linearGradient>
+            <linearGradient id="ht-g-ok" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="var(--of-accent, #20d477)" /><stop offset="1" stopColor="#22d3ee" /></linearGradient>
           </defs>
           <circle cx="70" cy="70" r="54" className="ht-ring-bg" />
           {p.total > 0 && <>

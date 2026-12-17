@@ -27,13 +27,28 @@ function paintFavicon() {
   if (link.getAttribute("href") !== href) { link.removeAttribute("type"); link.setAttribute("href", href); }
 }
 
+function shade(hex: string, amount: number) {
+  const n = parseInt(hex.slice(1), 16);
+  const mix = (c: number) => Math.max(0, Math.min(255, Math.round(amount < 0 ? c * (1 + amount) : c + (255 - c) * amount)));
+  return "#" + [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => mix(c).toString(16).padStart(2, "0")).join("");
+}
+
 function paint() {
   if (typeof document === "undefined") return;
   document.title = brand.name;
   paintFavicon();
-  if (!brand.accent) { styleEl?.remove(); styleEl = null; return; }
+  const root = document.documentElement.style;
+  const names = ["--of-accent", "--of-accent-strong", "--of-accent-light", "--of-accent-rgb", "--of-on-accent"];
+  if (!brand.accent) { names.forEach((n) => root.removeProperty(n)); styleEl?.remove(); styleEl = null; return; }
+  const n = parseInt(brand.accent.slice(1), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  root.setProperty("--of-accent", brand.accent);
+  root.setProperty("--of-accent-strong", shade(brand.accent, -0.18));
+  root.setProperty("--of-accent-light", shade(brand.accent, 0.3));
+  root.setProperty("--of-accent-rgb", `${r}, ${g}, ${b}`);
+  root.setProperty("--of-on-accent", (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? "#04150c" : "#ffffff");
   if (!styleEl) { styleEl = document.createElement("style"); document.head.appendChild(styleEl); }
-  styleEl.textContent = `.ops-button-primary,.primary-button,.auth-submit{background:${brand.accent}!important;border-color:${brand.accent}!important;color:#fff!important}.sidebar .active{box-shadow:inset 3px 0 0 ${brand.accent}}`;
+  styleEl.textContent = `.ops-button-primary,.primary-button,.auth-submit{background:var(--of-accent)!important;border-color:var(--of-accent)!important;color:var(--of-on-accent)!important}.sidebar .active{box-shadow:inset 3px 0 0 var(--of-accent)}`;
 }
 
 export type StoredBrand = { name?: string | null; tagline?: string | null; logo_url?: string | null; accent?: string | null };

@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { ShieldCheck, Smartphone } from "lucide-react";
 import { supabase } from "../lib/supabase";
+import { useBrand } from "../lib/brand";
 
 type Factor = { id: string; status: string; factor_type: string; friendly_name?: string };
 
 export function AdminMfaGate({ onVerified }: { onVerified: () => void }) {
+  const brand = useBrand();
   const [factor, setFactor] = useState<Factor | null>(null);
   const [qrCode, setQrCode] = useState("");
   const [secret, setSecret] = useState("");
@@ -83,7 +85,7 @@ export function AdminMfaGate({ onVerified }: { onVerified: () => void }) {
   return (
     <div className="auth-page">
       <div className="auth-card">
-        <div className="auth-brand"><div className="auth-logo"><ShieldCheck size={22} /></div><div><strong>Ofertix</strong><span>Proteção da conta administrativa</span></div></div>
+        <div className="auth-brand"><div className="auth-logo"><ShieldCheck size={22} /></div><div><strong>{brand.name}</strong><span>Proteção da conta administrativa</span></div></div>
         <div className="auth-header">
           <h1>Verificação em duas etapas</h1>
           <p>O acesso administrativo exige um código temporário do seu aplicativo autenticador.</p>

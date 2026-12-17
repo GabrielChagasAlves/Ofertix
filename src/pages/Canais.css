@@ -6,7 +6,7 @@
 .channel-search { display:flex; align-items:center; gap:8px; flex:0 1 320px; min-height:44px; padding:0 13px; border:1px solid var(--of-border); border-radius:13px; background:var(--of-panel-soft); color:var(--of-muted); }
 .channel-search:focus-within { border-color:var(--of-green); }
 .channel-search input { flex:1; min-width:0; border:0; outline:0; background:transparent; color:var(--of-text); font:inherit; font-size:12px; }
-.platform-telegram { --platform:#4db5f0; } .platform-whatsapp { --platform:#2fd97a; }
+.platform-telegram { --platform:#4db5f0; } .platform-whatsapp { --platform:var(--of-accent,#2fd97a); }
 .platform-instagram { --platform:#f0699b; } .platform-facebook { --platform:#6c9cff; } .platform-tiktok { --platform:#54dfe0; }
 .channel-section { margin-bottom:28px; }
 .channel-section-head { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
