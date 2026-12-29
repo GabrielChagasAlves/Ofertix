@@ -7,7 +7,7 @@ type Marketplace = { id: string; name: string; slug: string };
 type SummaryRow = { marketplace_id: string; status: string; conversions: number; total_commission: number };
 type Bucket = "pending" | "confirmed" | "cancelled";
 
-const PERIODS = [{ days: 7, label: "7 dias" }, { days: 30, label: "30 dias" }, { days: 90, label: "90 dias" }];
+const PERIODS = [{ days: 7, label: "7 dias" }, { days: 30, label: "30 dias" }, { days: 90, label: "90 dias" }, { days: 365, label: "12 meses" }];
 const brl = (value: number) => value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 // A Shopee devolve o status em texto. Qualquer status desconhecido fica em "pendente"
